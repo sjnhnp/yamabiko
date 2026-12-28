@@ -1,0 +1,640 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (leave blank to auto-increment, e.g. 313.06)"
+        required: false
+        type: string
+        default: ""
+      windows_amd64:
+        description: "Windows amd64 (GUI panel + yamabiko.exe + wintun.dll)"
+        required: false
+        type: boolean
+        default: true
+      linux_amd64:
+        description: "Linux amd64"
+        required: false
+        type: boolean
+        default: true
+      linux_arm64:
+        description: "Linux arm64"
+        required: false
+        type: boolean
+        default: false
+      freebsd:
+        description: "FreeBSD (amd64 + arm64)"
+        required: false
+        type: boolean
+        default: false
+      macos_panel:
+        description: "macOS panel (universal arm64 + amd64 .app zip)"
+        required: false
+        type: boolean
+        default: false
+      ios_vpn:
+        description: "iOS VPN unsigned IPA (mobile/vpn)"
+        required: false
+        type: boolean
+        default: false
+      ios_trial:
+        description: "iOS Trial proxy unsigned IPA (mobile/trial)"
+        required: false
+        type: boolean
+        default: false
+      use_fork_tsubasa:
+        description: "Build with fork github.com/sjnhnp/tsubasa@main"
+        required: false
+        type: boolean
+        default: true
+      cleanup_artifacts:
+        description: "Delete existing Actions artifacts after publishing"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TOOLS_TAG: build-tools
+  FLUTTER_VERSION: "3.50.3"
+  WINTUN_VERSION: "0.14.1"
+  WINTUN_ZIP_SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+  FORK_TSUBASA_REPO: "sjnhnp/tsubasa"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      pubspec_version: ${{ steps.ver.outputs.pubspec_version }}
+      tsubasa_sha: ${{ steps.tsubasa.outputs.sha }}
+      any_unix: ${{ steps.flags.outputs.any_unix }}
+      any_ios: ${{ steps.flags.outputs.any_ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check selected targets
+        id: flags
+        env:
+          WIN: ${{ inputs.windows_amd64 }}
+          LNX64: ${{ inputs.linux_amd64 }}
+          LNXARM: ${{ inputs.linux_arm64 }}
+          FBSD: ${{ inputs.freebsd }}
+          MAC: ${{ inputs.macos_panel }}
+          IOSVPN: ${{ inputs.ios_vpn }}
+          IOSTRIAL: ${{ inputs.ios_trial }}
+        run: |
+          any_unix=false
+          any_ios=false
+          if [ "$LNX64" = "true" ] || [ "$LNXARM" = "true" ] || [ "$FBSD" = "true" ]; then
+            any_unix=true
+          fi
+          if [ "$IOSVPN" = "true" ] || [ "$IOSTRIAL" = "true" ]; then
+            any_ios=true
+          fi
+          if [ "$WIN" != "true" ] && [ "$any_unix" != "true" ] && [ "$MAC" != "true" ] && [ "$any_ios" != "true" ]; then
+            echo "::error::No platform target selected."
+            exit 1
+          fi
+          echo "any_unix=$any_unix" >> "$GITHUB_OUTPUT"
+          echo "any_ios=$any_ios" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve version (auto-increment when blank)
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          raw="${INPUT_VERSION#"${INPUT_VERSION%%[![:space:]]*}"}"
+          raw="${raw%"${raw##*[![:space:]]}"}"
+          raw="${raw#v}"
+
+          if [ -n "$raw" ]; then
+            version="$raw"
+          else
+            # Collect version tags from both GitHub Releases and git tags, excluding build-tools.
+            candidates=$(
+              {
+                gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name' 2>/dev/null || true
+                git tag -l
+              } | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+$' | sort -u || true
+            )
+
+            best_maj=-1
+            best_min=-1
+            while IFS= read -r v; do
+              [ -z "$v" ] && continue
+              maj=$((10#${v%%.*}))
+              min=$((10#${v#*.}))
+              if [ "$maj" -gt "$best_maj" ] || { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; }; then
+                best_maj=$maj
+                best_min=$min
+              fi
+            done <<< "$candidates"
+
+            if [ "$best_maj" -ge 0 ]; then
+              next_min=$((best_min + 1))
+              version=$(printf "%d.%02d" "$best_maj" "$next_min")
+            else
+              # Fallback to gui/pubspec.yaml version (e.g. 313.5.0 -> 313.06).
+              pub=$(awk '/^version:/ {print $2; exit}' gui/pubspec.yaml | cut -d+ -f1)
+              if [[ "$pub" =~ ^([0-9]+)\.([0-9]+) ]]; then
+                maj=$((10#${BASH_REMATCH[1]}))
+                min=$((10#${BASH_REMATCH[2]} + 1))
+                version=$(printf "%d.%02d" "$maj" "$min")
+              else
+                version="313.06"
+              fi
+            fi
+          fi
+
+          # Convert 313.06 -> 313.6.0 for Flutter pubspec.yaml (avoid octal parsing).
+          if [[ "$version" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+            pubspec_version="$((10#${BASH_REMATCH[1]})).$((10#${BASH_REMATCH[2]})).0"
+          else
+            pubspec_version=""
+          fi
+
+          tag="v${version}"
+          echo "Resolved release version: $version (tag: $tag, pubspec: ${pubspec_version:-unchanged})"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "pubspec_version=$pubspec_version" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve fork tsubasa commit
+        id: tsubasa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          USE_FORK: ${{ inputs.use_fork_tsubasa }}
+        run: |
+          set -euo pipefail
+          if [ "$USE_FORK" = "true" ]; then
+            sha=$(gh api "repos/${FORK_TSUBASA_REPO}/commits/main" --jq '.sha')
+            echo "Using ${FORK_TSUBASA_REPO}@${sha}"
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          else
+            echo "Using tsubasa version pinned in go.mod"
+            echo "sha=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure build-tools release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TOOLS_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TOOLS_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "CI Build Tools" \
+              --notes "Persistent prebuilt/fixed tools used by the release workflow instead of Actions cache." \
+              --prerelease \
+              --latest=false
+          fi
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TSUBASA_SHA: ${{ steps.tsubasa.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::warning::Release $TAG already exists; assets will be updated with --clobber."
+            exit 0
+          fi
+          if [ -n "$TSUBASA_SHA" ]; then
+            src_line="tsubasa: \`${FORK_TSUBASA_REPO}@${TSUBASA_SHA:0:12}\`"
+          else
+            src_line="tsubasa: pinned in \`go.mod\`"
+          fi
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "yamabiko ${VERSION}" \
+            --notes "$(printf 'yamabiko `%s`\n- yamabiko commit: `%s`\n- %s\n\nAssets are uploaded directly without Actions artifacts.' "$VERSION" "${GITHUB_SHA:0:12}" "$src_line")" \
+            --draft
+
+  cross_unix:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.any_unix == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Switch to fork tsubasa (optional)
+        if: ${{ inputs.use_fork_tsubasa && needs.prepare.outputs.tsubasa_sha != '' }}
+        env:
+          TSUBASA_SHA: ${{ needs.prepare.outputs.tsubasa_sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tsubasa-fork"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          git -C "$dir" init -q
+          git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
+          git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
+          git -C "$dir" checkout -q FETCH_HEAD
+          $dirSlash = $dir -replace '\\', '/'
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod tidy
+
+      - name: Build selected Linux / FreeBSD archives
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          LNX64: ${{ inputs.linux_amd64 }}
+          LNXARM: ${{ inputs.linux_arm64 }}
+          FBSD: ${{ inputs.freebsd }}
+        run: |
+          set -euo pipefail
+          targets=()
+          [ "$LNX64" = "true" ] && targets+=("linux/amd64")
+          [ "$LNXARM" = "true" ] && targets+=("linux/arm64")
+          [ "$FBSD" = "true" ] && targets+=("freebsd/amd64" "freebsd/arm64")
+          bash deploy/build-release.sh "$VERSION" "${targets[@]}"
+
+      - name: Upload directly to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload "$TAG" dist/yamabiko-"${VERSION}"-*.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+
+  windows_amd64:
+    needs: prepare
+    if: ${{ inputs.windows_amd64 }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Fetch wintun from build-tools release (or populate it)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "wintun-$env:WINTUN_VERSION.zip"
+          $dst = Join-Path $env:RUNNER_TEMP $zip
+          $ok = $false
+          try {
+            gh release download $env:TOOLS_TAG --repo $env:GITHUB_REPOSITORY --pattern $zip --output $dst --clobber
+            if ((Get-FileHash $dst -Algorithm SHA256).Hash.ToLower() -eq $env:WINTUN_ZIP_SHA256) {
+              $ok = $true
+              Write-Host "Loaded $zip from $env:TOOLS_TAG release."
+            }
+          } catch {
+            Write-Host "$zip not found in $env:TOOLS_TAG release; downloading from wintun.net."
+          }
+          if (-not $ok) {
+            curl.exe -sSf -o $dst "https://www.wintun.net/builds/$zip"
+            $hash = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $env:WINTUN_ZIP_SHA256) {
+              throw "wintun checksum mismatch: $hash"
+            }
+            gh release upload $env:TOOLS_TAG $dst --repo $env:GITHUB_REPOSITORY --clobber
+            Write-Host "Stored $zip in $env:TOOLS_TAG release."
+          }
+          $extract = Join-Path $env:RUNNER_TEMP "wintun-extract"
+          Expand-Archive -Path $dst -DestinationPath $extract -Force
+          "WINTUN_DIR=$(Join-Path $extract 'wintun')" >> $env:GITHUB_ENV
+
+      - name: Set panel version in pubspec.yaml
+        if: ${{ needs.prepare.outputs.pubspec_version != '' }}
+        shell: pwsh
+        env:
+          PUBSPEC_VERSION: ${{ needs.prepare.outputs.pubspec_version }}
+        run: |
+          $p = "gui/pubspec.yaml"
+          $c = Get-Content $p -Raw
+          $c = [regex]::Replace($c, '(?m)^version:\s*\S+', "version: $env:PUBSPEC_VERSION")
+          Set-Content -Path $p -Value $c -NoNewline
+
+      - name: Build Windows Flutter panel
+        shell: pwsh
+        working-directory: gui
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Switch to fork tsubasa (optional)
+        if: ${{ inputs.use_fork_tsubasa && needs.prepare.outputs.tsubasa_sha != '' }}
+        shell: pwsh
+        env:
+          TSUBASA_SHA: ${{ needs.prepare.outputs.tsubasa_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP "tsubasa-fork"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          git -C $dir init -q
+          git -C $dir remote add origin "https://github.com/$env:FORK_TSUBASA_REPO.git"
+          git -C $dir fetch --depth 1 origin $env:TSUBASA_SHA
+          git -C $dir checkout -q FETCH_HEAD
+          $dirSlash = $dir -replace '\\', '/'
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod tidy
+
+      - name: Package Windows release archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PANEL_DIR: gui/build/windows/x64/runner/Release
+        run: |
+          bash deploy/build-release.sh "$VERSION" windows/amd64
+
+      - name: Upload directly to release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload $env:TAG "dist/yamabiko-$env:VERSION-windows-amd64.zip" --repo $env:GITHUB_REPOSITORY --clobber
+
+  macos_panel:
+    needs: prepare
+    if: ${{ inputs.macos_panel }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Set panel version in pubspec.yaml
+        if: ${{ needs.prepare.outputs.pubspec_version != '' }}
+        env:
+          PUBSPEC_VERSION: ${{ needs.prepare.outputs.pubspec_version }}
+        run: |
+          sed -i '' -E "s/^version:[[:space:]]*.*/version: ${PUBSPEC_VERSION}/" gui/pubspec.yaml
+
+      - name: Switch to fork tsubasa (optional)
+        if: ${{ inputs.use_fork_tsubasa && needs.prepare.outputs.tsubasa_sha != '' }}
+        env:
+          TSUBASA_SHA: ${{ needs.prepare.outputs.tsubasa_sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tsubasa-fork"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          git -C "$dir" init -q
+          git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
+          git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
+          git -C "$dir" checkout -q FETCH_HEAD
+          $dirSlash = $dir -replace '\\', '/'
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod tidy
+
+      - name: Build macOS universal panel
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          sh tools/macos/panel.sh "$RUNNER_TEMP/panel" "$VERSION"
+
+      - name: Upload directly to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload "$TAG" "$RUNNER_TEMP/panel/yamabiko-${VERSION}-macos-panel.zip" --repo "$GITHUB_REPOSITORY" --clobber
+
+  ios:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.any_ios == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Fetch gomobile/gobind from build-tools release (or populate it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gopath="$(go env GOPATH)"
+          mkdir -p "$gopath/bin"
+          pkg="gomobile-gobind-darwin-$(uname -m).tar.gz"
+          dst="$RUNNER_TEMP/$pkg"
+          if gh release download "$TOOLS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$pkg" --output "$dst" --clobber 2>/dev/null; then
+            tar -xzf "$dst" -C "$gopath/bin"
+            chmod +x "$gopath/bin/gomobile" "$gopath/bin/gobind"
+            echo "Loaded $pkg from $TOOLS_TAG release."
+          else
+            go install golang.org/x/mobile/cmd/gomobile@latest
+            go install golang.org/x/mobile/cmd/gobind@latest
+            tar -czf "$dst" -C "$gopath/bin" gomobile gobind
+            gh release upload "$TOOLS_TAG" "$dst" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "Built and stored $pkg in $TOOLS_TAG release."
+          fi
+
+      - name: Switch to fork tsubasa (optional)
+        if: ${{ inputs.use_fork_tsubasa && needs.prepare.outputs.tsubasa_sha != '' }}
+        env:
+          TSUBASA_SHA: ${{ needs.prepare.outputs.tsubasa_sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tsubasa-fork"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          git -C "$dir" init -q
+          git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
+          git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
+          git -C "$dir" checkout -q FETCH_HEAD
+          $dirSlash = $dir -replace '\\', '/'
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod tidy
+
+      - name: Build Yamabiko.xcframework
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp go.mod "$RUNNER_TEMP/go.mod.build"
+          cp go.sum "$RUNNER_TEMP/go.sum.build"
+          go get golang.org/x/mobile/bind@latest
+          "$(go env GOPATH)/bin/gomobile" init
+          "$(go env GOPATH)/bin/gomobile" bind -target=ios -iosversion=15.0 \
+            -ldflags "-s -w -X github.com/AFK-in-RL/tsubasa/version.Version=${VERSION}" \
+            -o Yamabiko.xcframework ./mobile
+          du -sh Yamabiko.xcframework
+          mv "$RUNNER_TEMP/go.mod.build" go.mod
+          mv "$RUNNER_TEMP/go.sum.build" go.sum
+
+      - uses: subosito/flutter-action@v2
+        if: ${{ inputs.ios_trial }}
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Build and upload iOS Trial unsigned IPA
+        if: ${{ inputs.ios_trial }}
+        working-directory: mobile/trial
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages/yamabiko_core/ios/yamabiko_core/Frameworks
+          cp -R ../../Yamabiko.xcframework packages/yamabiko_core/ios/yamabiko_core/Frameworks/
+          flutter pub get
+          flutter build ios --release --no-codesign
+          rm -rf Payload
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          ipa="yamabiko-${VERSION}-ios-trial-unsigned.ipa"
+          zip -qr "$ipa" Payload
+          gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Fetch xcodegen from build-tools release (or populate it)
+        if: ${{ inputs.ios_vpn }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pkg="xcodegen-macos.zip"
+          dst="$RUNNER_TEMP/$pkg"
+          if ! gh release download "$TOOLS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$pkg" --output "$dst" --clobber 2>/dev/null; then
+            curl -sSfL -o "$dst" "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"
+            gh release upload "$TOOLS_TAG" "$dst" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+          rm -rf "$RUNNER_TEMP/xcodegen"
+          unzip -q "$dst" -d "$RUNNER_TEMP/xcodegen"
+          bin_dir="$(dirname "$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen | head -n 1)")"
+          chmod +x "$bin_dir/xcodegen"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Build and upload iOS VPN unsigned IPA
+        if: ${{ inputs.ios_vpn }}
+        working-directory: mobile/vpn
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          command -v ldid >/dev/null 2>&1 || brew install ldid
+          mkdir -p Frameworks
+          cp -R ../../Yamabiko.xcframework Frameworks/
+          xcodegen generate
+          xcodebuild -project YamabikoVPN.xcodeproj -scheme YamabikoVPN -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          ipa="yamabiko-${VERSION}-ios-vpn-unsigned.ipa"
+          sh pack.sh build/Build/Products/Release-iphoneos/YamabikoVPN.app "$ipa"
+          gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
+
+  finalize:
+    needs: [prepare, cross_unix, windows_amd64, macos_panel, ios]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify build results
+        env:
+          R_UNIX: ${{ needs.cross_unix.result }}
+          R_WIN: ${{ needs.windows_amd64.result }}
+          R_MAC: ${{ needs.macos_panel.result }}
+          R_IOS: ${{ needs.ios.result }}
+        run: |
+          set -euo pipefail
+          ok=0
+          fail=0
+          for r in "$R_UNIX" "$R_WIN" "$R_MAC" "$R_IOS"; do
+            if [ "$r" = "success" ]; then ok=$((ok + 1)); fi
+            if [ "$r" = "failure" ]; then fail=$((fail + 1)); fi
+          done
+          echo "Jobs: success=$ok failure=$fail (unix=$R_UNIX win=$R_WIN mac=$R_MAC ios=$R_IOS)"
+          if [ "$ok" -eq 0 ]; then
+            echo "::error::No platform build succeeded; leaving release as draft."
+            exit 1
+          fi
+          if [ "$fail" -gt 0 ]; then
+            echo "::warning::Some platform builds failed; publishing succeeded assets."
+          fi
+
+      - name: Generate and upload unified SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p sums
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir sums \
+            --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.ipa' --clobber
+          shopt -s nullglob
+          files=(sums/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No release archives found on $TAG."
+            exit 1
+          fi
+          (cd sums && sha256sum -- *.zip *.tar.gz *.ipa > "SHA256SUMS-${VERSION}")
+          cat "sums/SHA256SUMS-${VERSION}"
+          gh release upload "$TAG" "sums/SHA256SUMS-${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Delete existing Actions artifacts
+        if: ${{ inputs.cleanup_artifacts }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[].id' 2>/dev/null || true)
+          count=0
+          while IFS= read -r id; do
+            [ -z "$id" ] && continue
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null 2>&1 || true
+            count=$((count + 1))
+          done <<< "$ids"
+          echo "Deleted $count Actions artifact(s)."

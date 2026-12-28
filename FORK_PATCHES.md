@@ -11,17 +11,18 @@
 ## 与 fork 版 `tsubasa` 的联动说明
 
 - 当前 [go.mod](go.mod) 仍锁定上游 `github.com/AFK-in-RL/tsubasa v1.313.6-0.20261227080004-14fe23b6c97e`（落后上游 `f7778d3` 的 PR #60 与 #61，以及 `sjnhnp/tsubasa` 的全部补丁）。
-- 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`，在有 Go 工具链的环境执行（会自动更新 `go.sum`）：
+- 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
-  go mod edit -replace=github.com/AFK-in-RL/tsubasa=github.com/sjnhnp/tsubasa@main
+  go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
   go mod tidy
   ```
+- GitHub Actions 一键发布工作流 [release.yml](.github/workflows/release.yml) 已内置该逻辑（勾选 `use_fork_tsubasa` 自动拉取 `sjnhnp/tsubasa@main` 到 `$RUNNER_TEMP/tsubasa-fork` 并执行本地 `replace`），且不改动仓库 `go.mod` / `go.sum`。
 - 若只想先吃进上游 PR #60/#61：
   ```sh
   go get github.com/AFK-in-RL/tsubasa@f7778d3
   go mod tidy
   ```
-- 如需在本地双仓联调，可用临时 `go.work` 而不是提交 `replace` 到主线 `go.mod`。
+- 如需在本地双仓联调，也可使用临时 `go.work` 而不是提交 `replace` 到主线 `go.mod`。
 
 ---
 
