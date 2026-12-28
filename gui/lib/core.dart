@@ -8,6 +8,7 @@
 // which asks for them once; on a Mac it is one from the first start that needs
 // them.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -336,13 +337,20 @@ class CoreLauncher {
     final at = InternetAddress(socket, type: InternetAddressType.unix);
     for (var i = 0;; i++) {
       final String said;
+      Socket? s;
       try {
-        final s = await Socket.connect(at, 0);
+        s = await Socket.connect(at, 0).timeout(const Duration(seconds: 5));
         s.write('POST /start HTTP/1.0\r\nContent-Length: 0\r\n\r\n');
-        said = await utf8.decoder.bind(s).join();
-        s.destroy();
+        said = await utf8.decoder
+            .bind(s)
+            .join()
+            .timeout(const Duration(seconds: 5));
       } on SocketException {
         return false;
+      } on TimeoutException {
+        throw const StartFailed('keeper did not answer');
+      } finally {
+        s?.destroy();
       }
       if (said.startsWith(RegExp(r'HTTP/1\.\d 204'))) return true;
       // 409: it runs. One told to stop does until its adapter is closed.

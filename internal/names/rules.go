@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"io/fs"
 	"net/netip"
 	"net/url"
@@ -485,8 +486,11 @@ func listNet(s string) (string, byte) {
 	return p.Masked().String(), 'a'
 }
 
-// maxListEntries bounds one list file.
-const maxListEntries = 1 << 20
+// maxListEntries and maxListBody bound one list file.
+const (
+	maxListEntries = 1 << 20
+	maxListBody    = 32 << 20
+)
 
 // List is what a list file holds for the rules.
 type List struct {
@@ -498,9 +502,17 @@ type List struct {
 
 // ReadList reads a file of domain names; see ParseList.
 func ReadList(path string) (List, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return List{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxListBody+1))
+	if err != nil {
+		return List{}, err
+	}
+	if len(data) > maxListBody {
+		return List{}, fmt.Errorf("%s is larger than %d MiB", path, maxListBody>>20)
 	}
 	return ParseList(path, data)
 }

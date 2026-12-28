@@ -237,10 +237,11 @@ class Api {
       Machines.fromJson(await _news('/mesh', since));
 
   /// What yamabiko has at [path], or, to a question that is to [wait], once it
-  /// has something else, however long that takes.
+  /// has something else, up to a bounded wait timeout.
   Future<Map<String, dynamic>> _see(String path, bool wait) async {
     final asked = _client.get(Uri.parse('$base$path'));
-    final r = await asked.within(wait ? null : const Duration(seconds: 5));
+    final r = await asked.within(
+        wait ? const Duration(seconds: 180) : const Duration(seconds: 5));
     if (r.statusCode != 200) throw 'HTTP ${r.statusCode} ${r.body}'.trim();
     return jsonDecode(r.body) as Map<String, dynamic>;
   }

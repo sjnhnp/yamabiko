@@ -36,6 +36,7 @@ import (
 	"net/netip"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -467,6 +468,11 @@ func (d *Desk) RouteOutbound(pkt []byte) (forward bool) {
 		}
 	}
 	if d.opt.HostsAt != nil && d.opt.HostsAt(u.Dst.Addr()) {
+		if q.Name == "internal" || strings.HasSuffix(q.Name, ".internal") {
+			d.count(func(s *Stats) { s.Questions++ })
+			d.answer(u, reply(u.Payload, q, rcodeNXDomain))
+			return false
+		}
 		d.count(func(s *Stats) { s.Questions++; s.Direct++ })
 		d.resolve(u, q, Direct, "", false)
 		return false

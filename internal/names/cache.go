@@ -162,15 +162,16 @@ func (d *Desk) fromCache(u datagram, q question, dec Decision, now time.Time) (s
 	}
 	key := cacheKey{q.Name, q.Type}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	c := d.cache[key]
 	if c == nil {
+		d.mu.Unlock()
 		return false, false
 	}
 	age := now.Sub(c.at)
 	life := time.Duration(c.ttl) * time.Second
 	stale := age >= life
 	if (stale && age >= life+d.opt.ServeStale) || q.end != c.qend {
+		d.mu.Unlock()
 		return false, false
 	}
 	msg := append([]byte(nil), c.msg...)
@@ -192,6 +193,7 @@ func (d *Desk) fromCache(u datagram, q question, dec Decision, now time.Time) (s
 	}
 	pkt, ok := buildUDP(u.Dst, u.Src, msg)
 	if !ok {
+		d.mu.Unlock()
 		return false, false
 	}
 	if stale {
@@ -215,7 +217,13 @@ func (d *Desk) fromCache(u datagram, q question, dec Decision, now time.Time) (s
 	d.expireLocked(now.Add(d.table.hold))
 	d.table.place(now, lane, addrs)
 	d.noteLocked(now, q, dec, addrs, changes)
+	if len(changes) == 0 && d.pending == 0 {
+		d.mu.Unlock()
+		_ = d.opt.ToApp(pkt)
+		return true, forward
+	}
 	d.enqueue(changes, func() { _ = d.opt.ToApp(pkt) })
+	d.mu.Unlock()
 	return true, forward
 }
 

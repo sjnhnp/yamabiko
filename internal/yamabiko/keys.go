@@ -3,6 +3,7 @@
 package yamabiko
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/AFK-in-RL/tsubasa/conf"
@@ -55,7 +56,7 @@ func PrimeKeys(keys map[string][]byte) error {
 	derived.Lock()
 	defer derived.Unlock()
 	for password, key := range keys {
-		derived.keys[password] = append([]byte(nil), key...)
+		derived.keys[sha256.Sum256([]byte(password))] = append([]byte(nil), key...)
 	}
 	return nil
 }

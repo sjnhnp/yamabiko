@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	failedFor = time.Minute // a connection that came to nothing is in the book this long after
-	failedMax = 256
-	lookedFor = 5 * time.Second // and somebody is looking this long after a look, or while he waits for News
+	failedFor    = time.Minute // a connection that came to nothing is in the book this long after
+	failedMax    = 256
+	lookedFor    = 5 * time.Second        // and somebody is looking this long after a look, or while he waits for News
+	tellInterval = 250 * time.Millisecond // throttle News.Tell from data-plane Read/Write
 )
 
 // Book is the connections open now, and those of the last minute that came to
@@ -33,10 +34,11 @@ type Book struct {
 	// News is told when a connection opens, ends or carries something.
 	News news.News
 
-	mu     sync.Mutex
-	open   map[*Flow]bool
-	failed []*Flow // oldest first
-	looked atomic.Int64
+	mu       sync.Mutex
+	open     map[*Flow]bool
+	failed   []*Flow // oldest first
+	looked   atomic.Int64
+	lastTell atomic.Int64
 }
 
 // Flow is one connection. Its methods do nothing on nil.
@@ -50,8 +52,8 @@ type Flow struct {
 	up, down atomic.Uint64
 	last     atomic.Int64 // when bytes last went either way, unix nanoseconds
 	note     atomic.Value // what the book's owner keeps of it
-	way      atomic.Pointer[Way]
 	far      atomic.Pointer[conn] // its far side, once there is one
+	way      Way                  // protected by book.mu
 	problem  string
 	ended    time.Time
 }
@@ -127,16 +129,17 @@ func (b *Book) forget(now time.Time) {
 // GoesBy says which way the connection goes.
 func (f *Flow) GoesBy(w Way) {
 	if f != nil {
-		f.way.Store(&w)
+		f.book.mu.Lock()
+		f.way = w
+		f.book.mu.Unlock()
 	}
 }
 
 // Way is what GoesBy said, or the zero Way.
 func (f *Flow) Way() Way {
-	if w := f.way.Load(); w != nil {
-		return *w
-	}
-	return Way{}
+	f.book.mu.Lock()
+	defer f.book.mu.Unlock()
+	return f.way
 }
 
 // Note and Noted keep something with the connection for the book's owner.
@@ -217,14 +220,25 @@ func (c *conn) Cut() {
 func (c *conn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	c.count(&c.f.up, n)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrDeadlineExceeded) {
+		c.why.CompareAndSwap(nil, &err)
+	}
 	return n, err
 }
 
 func (c *conn) count(to *atomic.Uint64, n int) {
-	if n > 0 {
-		to.Add(uint64(n))
-		c.f.last.Store(time.Now().UnixNano())
-		c.f.book.News.Tell()
+	if n <= 0 {
+		return
+	}
+	to.Add(uint64(n))
+	b := c.f.book
+	if !b.News.Watched() {
+		return
+	}
+	now := time.Now().UnixNano()
+	c.f.last.Store(now)
+	if prev := b.lastTell.Load(); now-prev >= int64(tellInterval) && b.lastTell.CompareAndSwap(prev, now) {
+		b.News.Tell()
 	}
 }
 

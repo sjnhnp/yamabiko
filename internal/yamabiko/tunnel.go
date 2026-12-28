@@ -54,7 +54,10 @@ type TunnelSettings struct {
 	MTU     int      `json:"mtu"`
 	DNS     []string `json:"dns"`     // resolvers the system is to ask, by way of the adapter; none leaves the system's as they are
 	Outside []string `json:"outside"` // IPv4 networks to keep outside the adapter: the servers, and the direct networks unless route.split = "client"
-	IPv6    bool     `json:"ipv6"`    // take IPv6 into the adapter as well, so that nothing goes beside the tunnel: refused there, or carried
+	// Servers are the tunnel servers' IPv4 /32 prefixes within Outside, so the
+	// adapter can distinguish them from user-configured direct /32 routes.
+	Servers []string `json:"servers"`
+	IPv6    bool     `json:"ipv6"` // take IPv6 into the adapter as well, so that nothing goes beside the tunnel: refused there, or carried
 	// Address6 and Prefix6 are the adapter's IPv6 address where IPv6 is
 	// carried (route.ipv6 = "tunnel"); without them, what comes in is refused
 	// and any address will do.
@@ -130,6 +133,17 @@ type TunnelOptions struct {
 type Tunnel struct {
 	ctx     context.Context // ends with the tunnel, and what waits on Control with it
 	control http.Handler
+	direct  *directRouter
+}
+
+// SetSystemSplit records whether the system is keeping the direct networks
+// outside the adapter. Passing false (for example after a fallback to
+// excluding the server addresses alone) allows per-name routes to override
+// addresses in those networks.
+func (t *Tunnel) SetSystemSplit(enabled bool) {
+	if t != nil && t.direct != nil {
+		t.direct.SetSystemSplit(enabled)
+	}
 }
 
 // Control asks the control plane as a local program would over HTTP -- GET
@@ -220,6 +234,13 @@ func RunTunnel(ctx context.Context, config []byte, dev relay.PacketIO, opt Tunne
 	}
 	if pre.tp != yamabikoTransportUDP {
 		return fmt.Errorf("transport = %q is not available where the adapter is the system's: udp", pre.tp)
+	}
+	for _, n := range pre.nodes {
+		if tp, err := parseYamabikoTransport(n.Transport); err != nil {
+			return fmt.Errorf("node %q: %w", n.Name, err)
+		} else if tp != yamabikoTransportUDP {
+			return fmt.Errorf("node %q: transport = %q is not available where the adapter is the system's: udp", n.Name, tp)
+		}
 	}
 	split, err := parseRouteSplit(doc.Str("route.split", ""))
 	if err != nil {
@@ -438,7 +459,7 @@ func RunTunnel(ctx context.Context, config []byte, dev relay.PacketIO, opt Tunne
 
 	settings := TunnelSettings{
 		Address: tunPrefix.Addr().String(), Prefix: tunPrefix.Bits(), MTU: mtu,
-		DNS: []string{}, Outside: []string{}, IPv6: blockIPv6(doc) || carryIPv6(doc),
+		DNS: []string{}, Outside: []string{}, Servers: []string{}, IPv6: blockIPv6(doc) || carryIPv6(doc),
 	}
 	if tun6.IsValid() {
 		settings.Address6, settings.Prefix6 = tun6.Addr().String(), tun6.Bits()
@@ -448,7 +469,9 @@ func RunTunnel(ctx context.Context, config []byte, dev relay.PacketIO, opt Tunne
 	}
 	for _, a := range servers {
 		if ip, ok := netip.AddrFromSlice(a.IP.To4()); ok {
-			settings.Outside = append(settings.Outside, netip.PrefixFrom(ip, 32).String())
+			p := netip.PrefixFrom(ip, 32).String()
+			settings.Servers = append(settings.Servers, p)
+			settings.Outside = append(settings.Outside, p)
 		}
 	}
 	if split == splitSystem {
@@ -493,7 +516,7 @@ func RunTunnel(ctx context.Context, config []byte, dev relay.PacketIO, opt Tunne
 	}
 	adapter.begin(func(s TunnelSettings) {
 		if ready != nil {
-			ready(s, &Tunnel{ctx: ctx, control: control})
+			ready(s, &Tunnel{ctx: ctx, control: control, direct: dr})
 		}
 	}, opt.Changed)
 
@@ -756,18 +779,31 @@ type directRouter struct {
 	listed func(netip.Addr) (*names.Rule, int) // the rule of a list's network that holds an address; nil without the desk
 	engine interface{ Inject(pkt []byte) }
 
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	hosts map[netip.Addr]bool // single addresses: true through the tunnel, false outside
+}
+
+// SetSystemSplit records whether the system is keeping the direct networks
+// outside the adapter. Passing false clears kept so Set can override
+// individual addresses in those networks.
+func (r *directRouter) SetSystemSplit(enabled bool) {
+	r.mu.Lock()
+	if enabled {
+		r.kept = r.static
+	} else {
+		r.kept = nil
+	}
+	r.mu.Unlock()
 }
 
 // Set is names.HostRouter: addr goes through the tunnel, or outside it.
 func (r *directRouter) Set(addr netip.Addr, viaTunnel bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if viaTunnel && r.kept.Contains(addr) {
 		return fmt.Errorf("the system keeps the network of %v outside the adapter (route.split = %q sends everything in)", addr, splitClient)
 	}
-	r.mu.Lock()
 	r.hosts[addr] = viaTunnel
-	r.mu.Unlock()
 	return nil
 }
 
@@ -780,9 +816,9 @@ func (r *directRouter) Clear(addr netip.Addr) error {
 }
 
 func (r *directRouter) outside(addr netip.Addr) bool {
-	r.mu.Lock()
+	r.mu.RLock()
 	via, single := r.hosts[addr]
-	r.mu.Unlock()
+	r.mu.RUnlock()
 	if single {
 		return !via
 	}

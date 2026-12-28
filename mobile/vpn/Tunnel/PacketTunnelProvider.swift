@@ -15,7 +15,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private let log = Logger(subsystem: "yamabiko", category: "tunnel")
   private let adapter = Adapter()
   private var watch: DispatchSourceTimer?
-  private var reading = false
+  private let readingLock = NSLock()
+  private var _reading = false
+  private var reading: Bool {
+    get {
+      readingLock.lock()
+      defer readingLock.unlock()
+      return _reading
+    }
+    set {
+      readingLock.lock()
+      _reading = newValue
+      readingLock.unlock()
+    }
+  }
   private let settings = DispatchQueue(label: "yamabiko.settings")
   private var given = false  // the adapter has its first settings
   private var later: Wanted?  // what the core wanted it to have before it had those
@@ -134,7 +147,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   /// refuse a list that long, it is tried again with the servers alone: the
   /// core sends out by itself what arrives for a direct network.
   private func apply(_ wanted: Wanted, outside: [String], done: @escaping (Error?) -> Void) {
-    let servers = wanted.outside.filter { $0.hasSuffix("/32") }
+    let servers = wanted.servers ?? wanted.outside.filter { $0.hasSuffix("/32") }
     let remote = servers.first.map { String($0.dropLast(3)) } ?? "127.0.0.1"
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: remote)
 
@@ -171,6 +184,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
           "the system did not take \(outside.count, privacy: .public) networks to keep outside (\(error.localizedDescription, privacy: .public)): trying with the servers alone")
         self.apply(wanted, outside: servers, done: done)
         return
+      }
+      if error == nil, outside.count == servers.count, wanted.outside.count > servers.count {
+        MobileSetSystemSplit(false)
       }
       done(error)
     }
@@ -259,6 +275,7 @@ private struct Wanted: Decodable {
   let mtu: Int
   let dns: [String]
   let outside: [String]
+  let servers: [String]?
   let ipv6: Bool
   let address6: String?
   let prefix6: Int?

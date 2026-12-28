@@ -92,6 +92,7 @@ mixin Follow<T extends StatefulWidget> on State<T> {
 
   String? _since;
   int _missed = 0;
+  int _gen = 0;
   bool _asking = false, _seen = true;
   Timer? _next, _rest;
 
@@ -100,23 +101,34 @@ mixin Follow<T extends StatefulWidget> on State<T> {
     super.didChangeDependencies();
     final was = _seen;
     _seen = TickerMode.valuesOf(context).enabled; // in front, and on screen
-    if (_seen && !was) _restIn(const Duration(seconds: 1));
+    if (!_seen && was) {
+      _gen++;
+      _next?.cancel();
+      _next = null;
+      _rest?.cancel();
+      _asking = false;
+    } else if (_seen && !was) {
+      _restIn(const Duration(seconds: 1));
+    }
     _goOn();
   }
 
   @override
   void dispose() {
+    _gen++;
     _next?.cancel();
+    _next = null;
     _rest?.cancel();
     super.dispose();
   }
 
   Future<void> _goOn() async {
     if (_asking || _next != null || !_seen || !mounted) return;
+    final gen = _gen;
     _asking = true;
     final mark = await ask(_since);
+    if (gen != _gen || !mounted) return;
     _asking = false;
-    if (!mounted) return;
     _since = mark == '' ? null : mark;
     _missed = mark == null ? _missed + 1 : 0;
     if (mark == null) {

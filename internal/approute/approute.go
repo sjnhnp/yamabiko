@@ -256,13 +256,13 @@ func (r *Router) Decide(t Tuple) Decision {
 	now := r.now()
 	r.mu.Lock()
 	if elem, ok := r.cache[t]; ok {
-		cached := elem.Value.(cachedDecision)
+		cached := elem.Value.(*cachedDecision)
 		if now.Sub(cached.lastSeen) <= cacheIdle {
 			cached.lastSeen = now
-			elem.Value = cached
 			r.recent.MoveToFront(elem)
+			d := cached.decision
 			r.mu.Unlock()
-			return cached.decision
+			return d
 		}
 		delete(r.cache, t)
 		r.recent.Remove(elem)
@@ -289,9 +289,8 @@ func (r *Router) Decide(t Tuple) Decision {
 	// Another caller may have classified the same flow while this one was
 	// consulting the process table. Keep the first verdict for consistency.
 	if elem, ok := r.cache[t]; ok {
-		cached := elem.Value.(cachedDecision)
+		cached := elem.Value.(*cachedDecision)
 		cached.lastSeen = now
-		elem.Value = cached
 		r.recent.MoveToFront(elem)
 		d = cached.decision
 		r.mu.Unlock()
@@ -299,10 +298,10 @@ func (r *Router) Decide(t Tuple) Decision {
 	}
 	if len(r.cache) >= maxCache {
 		oldest := r.recent.Back()
-		delete(r.cache, oldest.Value.(cachedDecision).tuple)
+		delete(r.cache, oldest.Value.(*cachedDecision).tuple)
 		r.recent.Remove(oldest)
 	}
-	r.cache[t] = r.recent.PushFront(cachedDecision{tuple: t, decision: d, lastSeen: now})
+	r.cache[t] = r.recent.PushFront(&cachedDecision{tuple: t, decision: d, lastSeen: now})
 	r.mu.Unlock()
 	return d
 }

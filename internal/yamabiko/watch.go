@@ -61,6 +61,10 @@ func answer(w http.ResponseWriter, r *http.Request, n *news.News, look time.Dura
 		}
 		if mark := strconv.FormatUint(maphash.Bytes(markSeed, b), 36); mark != since {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			if len(b) == 2 && b[0] == '{' && b[1] == '}' {
+				fmt.Fprintf(w, "{\n  \"since\": %q,\n  \"at_ms\": %d\n}\n", mark, time.Now().UnixMilli())
+				return
+			}
 			fmt.Fprintf(w, "{\n  \"since\": %q,\n  \"at_ms\": %d,%s\n", mark, time.Now().UnixMilli(), b[1:])
 			return
 		}

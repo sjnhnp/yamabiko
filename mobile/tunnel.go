@@ -37,26 +37,44 @@ type PacketFlow interface {
 	ChangeSettings(settings string)
 }
 
+const inBufSize = 2048
+
+var inBufPool = sync.Pool{
+	New: func() any { b := make([]byte, inBufSize); return &b },
+}
+
+func putInBuf(bp *[]byte) {
+	if cap(*bp) == inBufSize {
+		inBufPool.Put(bp)
+	}
+}
+
 var tunnel struct {
 	sync.Mutex
 	cancel  context.CancelFunc
 	done    chan struct{}
-	in      chan []byte
+	in      chan *[]byte
 	run     *yamabiko.Tunnel
 	lastErr string
 }
 
 // flowDevice is the adapter as yamabiko.RunTunnel reads and writes it.
 type flowDevice struct {
-	in   chan []byte
+	in   chan *[]byte
+	prev *[]byte // the packet last returned, back to the pool on the next read
 	flow PacketFlow
 	wake chan struct{} // WakeRead: a read that waits returns now
 }
 
 func (d *flowDevice) ReadPacket() ([]byte, error) {
+	if d.prev != nil {
+		putInBuf(d.prev)
+		d.prev = nil
+	}
 	select {
-	case p := <-d.in:
-		return p, nil
+	case bp := <-d.in:
+		d.prev = bp
+		return *bp, nil
 	case <-d.wake:
 		return nil, relay.ErrNoPacket
 	}
@@ -105,7 +123,7 @@ func StartTunnel(config, stateDir string, flow PacketFlow) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	in := make(chan []byte, 512)
+	in := make(chan *[]byte, 512)
 	tunnel.cancel, tunnel.done, tunnel.in, tunnel.run, tunnel.lastErr = cancel, done, in, nil, ""
 	tunnel.Unlock()
 
@@ -172,9 +190,31 @@ func InputPacket(packet []byte) {
 	if in == nil {
 		return
 	}
+	var bp *[]byte
+	if len(packet) <= inBufSize {
+		bp = inBufPool.Get().(*[]byte)
+		*bp = append((*bp)[:0], packet...)
+	} else {
+		b := append([]byte(nil), packet...)
+		bp = &b
+	}
 	select {
-	case in <- append([]byte(nil), packet...): // the caller's bytes are its own again after the call
+	case in <- bp: // the caller's bytes are its own again after the call
 	default:
+		putInBuf(bp)
+	}
+}
+
+// SetSystemSplit records whether the system is keeping the direct networks
+// outside the adapter. Call with false when the system fell back to excluding
+// the tunnel servers alone, so per-name routes can override addresses in those
+// networks.
+func SetSystemSplit(enabled bool) {
+	tunnel.Lock()
+	run := tunnel.run
+	tunnel.Unlock()
+	if run != nil {
+		run.SetSystemSplit(enabled)
 	}
 }
 

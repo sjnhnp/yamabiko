@@ -3,6 +3,7 @@
 package yamabiko
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -27,20 +28,22 @@ const maxConfiguredNodes = 4096
 // once, and one at a time, so the memory is never held twice over.
 var derived = struct {
 	sync.Mutex
-	keys map[string][]byte
-}{keys: make(map[string][]byte)}
+	keys map[[32]byte][]byte
+}{keys: make(map[[32]byte][]byte)}
 
 // deriveKey is the derivation pskFor remembers; tests count its calls.
 var deriveKey = crypto.DerivePSK
 
-// pskFor is crypto.DerivePSK, remembered.
+// pskFor is crypto.DerivePSK, remembered by the SHA-256 digest of password
+// so plaintext passwords are not retained as map keys.
 func pskFor(password string) []byte {
+	id := sha256.Sum256([]byte(password))
 	derived.Lock()
 	defer derived.Unlock()
-	k, ok := derived.keys[password]
+	k, ok := derived.keys[id]
 	if !ok {
 		k = deriveKey(password)
-		derived.keys[password] = k
+		derived.keys[id] = k
 	}
 	return k
 }

@@ -34,6 +34,13 @@ const (
 	udpQueue      = 64              // datagrams waiting for a destination's connection
 )
 
+var udpBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 65535)
+		return &b
+	},
+}
+
 // udpAssociate answers a UDP ASSOCIATE and relays until the TCP connection
 // ends. want is the client's own address as the request gave it (port 0:
 // not known).
@@ -89,7 +96,9 @@ type udpTarget struct {
 }
 
 func (a *association) run(ctx context.Context) {
-	buf := make([]byte, 65535)
+	bp := udpBufPool.Get().(*[]byte)
+	defer udpBufPool.Put(bp)
+	buf := *bp
 	for {
 		n, from, err := a.pc.ReadFromUDPAddrPort(buf)
 		if err != nil {
@@ -177,7 +186,10 @@ func (a *association) serve(ctx context.Context, t *udpTarget) {
 			}
 		}
 	}()
-	buf := make([]byte, 65535)
+	bp := udpBufPool.Get().(*[]byte)
+	defer udpBufPool.Put(bp)
+	buf := *bp
+	var out []byte
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(udpIdle))
 		n, err := conn.Read(buf)
@@ -195,7 +207,7 @@ func (a *association) serve(ctx context.Context, t *udpTarget) {
 		a.mu.Lock()
 		client := a.client
 		a.mu.Unlock()
-		out := append(append(make([]byte, 0, len(hdr)+n), hdr...), buf[:n]...)
+		out = append(append(out[:0], hdr...), buf[:n]...)
 		_, _ = a.pc.WriteToUDPAddrPort(out, client)
 	}
 }

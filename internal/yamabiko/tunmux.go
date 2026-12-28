@@ -38,8 +38,9 @@ type tunMux struct {
 	flows     map[muxFlow]*muxEntry
 	lastSweep time.Time
 
-	wmu  sync.Mutex // the routers' inbound side, and the device, one writer at a time
-	pool sync.Pool
+	wmu      sync.Mutex // the routers' inbound side, and the device, one writer at a time
+	pool     sync.Pool
+	widePool sync.Pool // packets > muxBufSize up to muxWideBufSize (Linux wideMTU = 65535)
 }
 
 // tunPort is one client's side of a tunMux.
@@ -74,9 +75,10 @@ type muxEntry struct {
 }
 
 const (
-	muxQueue      = 1024
-	muxBufSize    = 2048 // a TUN packet (its MTU is well under); larger ones get their own
-	muxMaxFlows   = 1 << 16
+	muxQueue       = 1024
+	muxBufSize     = 2048  // a TUN packet (its MTU is well under); larger ones use widePool
+	muxWideBufSize = 65535 // largest IPv4/IPv6 packet under Linux wideMTU
+	muxMaxFlows    = 1 << 16
 	muxIdleTCP    = 10 * time.Minute
 	muxIdleOther  = 2 * time.Minute
 	muxClosingTCP = 30 * time.Second
@@ -89,6 +91,7 @@ const (
 func newTunMux(app relay.PacketIO) *tunMux {
 	m := &tunMux{app: app, flows: make(map[muxFlow]*muxEntry)}
 	m.pool.New = func() any { b := make([]byte, muxBufSize); return &b }
+	m.widePool.New = func() any { b := make([]byte, muxWideBufSize); return &b }
 	return m
 }
 
@@ -134,10 +137,14 @@ func (m *tunMux) Run(ctx context.Context) error {
 			continue // no client yet
 		}
 		var bp *[]byte
-		if len(pkt) <= muxBufSize {
+		switch {
+		case len(pkt) <= muxBufSize:
 			bp = m.pool.Get().(*[]byte)
 			*bp = append((*bp)[:0], pkt...)
-		} else {
+		case len(pkt) <= muxWideBufSize:
+			bp = m.widePool.Get().(*[]byte)
+			*bp = append((*bp)[:0], pkt...)
+		default:
 			b := append([]byte(nil), pkt...)
 			bp = &b
 		}
@@ -151,8 +158,11 @@ func (m *tunMux) Run(ctx context.Context) error {
 }
 
 func (m *tunMux) put(bp *[]byte) {
-	if cap(*bp) == muxBufSize {
+	switch cap(*bp) {
+	case muxBufSize:
 		m.pool.Put(bp)
+	case muxWideBufSize:
+		m.widePool.Put(bp)
 	}
 }
 
