@@ -510,7 +510,7 @@ jobs:
           du -sh Yamabiko.xcframework
 
       - uses: subosito/flutter-action@v2
-        if: ${{ inputs.ios_trial }}
+        if: ${{ inputs.ios_trial || inputs.ios_vpn }}
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -567,6 +567,7 @@ jobs:
           command -v ldid >/dev/null 2>&1 || brew install ldid
           mkdir -p Frameworks
           cp -R ../../Yamabiko.xcframework Frameworks/
+          sh panel.sh release
           xcodegen generate
           xcodebuild -project YamabikoVPN.xcodeproj -scheme YamabikoVPN -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
