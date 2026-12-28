@@ -1,7 +1,8 @@
 # Fork 补丁台账 (`sjnhnp/yamabiko`)
 
 - **上游仓库**：`https://github.com/AFK-in-RL/yamabiko.git`
-- **基准提交（Base Commit）**：`fff674c`（`yamabiko 313.05`）
+- **基准提交（Base Commit）**：`6f39b38`（`yamabiko 313.34`）
+- **上次合并记录**：2026-12-28 智能合并上游 `fff674c..6f39b38`（`313.33` / `313.34`）。
 - **授权提示**：仓库使用 **PolyForm Noncommercial License 1.0.0**；向 `AFK-in-RL/yamabiko` 提 PR 需按 `CONTRIBUTING.md` 同意非商用/商用双授权。
 - **用途**：记录本 fork 相对上游的全部自定义修复与优化，供后续**智能合并上游（rebase / merge）**时逐项判定保留、丢弃或人工融合。
 - **备注**：本次修改按需求未执行本地编译/测试，也**未改动 `go.mod` / `go.sum`**（避免无 `go mod tidy` 时破坏哈希校验）。推送后请在 CI 或目标环境核验。
@@ -10,7 +11,7 @@
 
 ## 与 fork 版 `tsubasa` 的联动说明
 
-- 当前 [go.mod](go.mod) 仍锁定上游 `github.com/AFK-in-RL/tsubasa v1.313.6-0.20261227080004-14fe23b6c97e`（落后上游 `f7778d3` 的 PR #60 与 #61，以及 `sjnhnp/tsubasa` 的全部补丁）。
+- 当前 [go.mod](go.mod) 已随上游 `313.34` 升至 `github.com/AFK-in-RL/tsubasa v1.313.34`。
 - 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
   go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
@@ -46,14 +47,15 @@
 | `Y-SEC-01` | Med | `internal/yamabiko/nodes.go`, `internal/yamabiko/keys.go` | `derived.keys`, `pskFor`, `PrimeKeys` | `derived.keys` map key 从明文密码 `string` 改为 `sha256.Sum256([]byte(password))` (`[32]byte`)，避免进程生命周期内常驻明文密码。 | 合并时确保所有访问 `derived.keys` 的文件都一致使用 `[32]byte` key。 |
 | `Y-PERF-03` | Med | `internal/flows/flows.go` | `Flow.way`, `conn.count`, `conn.Write` | `way Way` 内联在 `Flow` 结构体中（由 `f.book.mu` 保护）消除每次拨号的 `atomic.Pointer[Way]` 堆分配；`!b.News.Watched()` 时跳过 `time.Now()` 与 `News.Tell()`，被监听时节流至 `250ms`；将 `Write` 错误（排除 `EOF`/deadline）记入 `c.why`。 | 依赖 `tsubasa/news` 的 `Watched() bool`（已核实上游 `news/news.go` 存在）。 |
 | `Y-PERF-04` | Med | `internal/socks/udp.go` | `udpBufPool`, `run`, `serve` | 使用 `sync.Pool` 复用 65535 B 接收缓冲并在 `serve` 中复用本地 `out` 切片（`WriteToUDPAddrPort` 同步拷贝），消除高目标数下 64 KiB × 256 内存尖峰与逐包分配。 | 小改动，易 rebase。 |
-| `Y-SEC-02` | Med | `internal/names/desk.go` | `Desk.RouteOutbound` | 当 `HostsAt` 命中且 `Hosts` 未查到 `internal` / `*.internal` 主机名时，本地返回 `NXDOMAIN`，不再泄漏到国内上游 DNS。 | 安全隐私相关，上游未修前保留。 |
+| `Y-SEC-02` | Med | `internal/names/desk.go` | `Desk.RouteOutbound` | 当 `d.opt().HostsAt` 命中且 `Hosts` 未查到 `internal` / `*.internal` 主机名时，本地返回 `NXDOMAIN`，不再泄漏到国内上游 DNS（已适配上游 `d.opt()` 重构）。 | 安全隐私相关，上游未修前保留。 |
 | `Y-SEC-03` | Med | `internal/names/rules.go` | `ReadList` | 本地规则文件读取增加 `maxListBody = 32 MiB` 上限（与远程 `fetchList` 一致），防意外超大文件 OOM。 | 小改动，易 rebase。 |
-| `Y-PERF-05` | Low | `internal/names/cache.go` | `Desk.fromCache` | 当 `len(changes) == 0 && d.pending == 0` 时释放锁后直接调用 `d.opt.ToApp(pkt)`，免除绕道 `Run` goroutine 的闭包分配与延迟。 | 合并时仔细核对各分支的 `d.mu.Unlock()`（已从 `defer` 改为显式解锁）。 |
+| `Y-PERF-05` | Low | `internal/names/cache.go` | `Desk.fromCache` | 当 `len(changes) == 0 && d.pending == 0` 时释放锁后直接调用 `d.opt().ToApp(pkt)`，免除绕道 `Run` goroutine 的闭包分配与延迟（已适配上游 `d.opt()` 重构）。 | 合并时仔细核对各分支的 `d.mu.Unlock()`（已从 `defer` 改为显式解锁）。 |
 | `Y-PERF-06` | Low | `internal/approute/approute.go` | `Router.Decide` | `container/list` 存放 `*cachedDecision` 指针并原地更新 `lastSeen`，消除每包值装箱分配。 | 小改动，易 rebase。 |
 | `Y-PERF-07` | Low | `internal/yamabiko/tunnel.go` | `directRouter.mu` | 将 `directRouter.mu` 改为 `sync.RWMutex`，`outside()` 只读检查改 `RLock`/`RUnlock`。 | 与 `Y-BUG-03` 同文件，易解。 |
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
 | `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper` | 为 `Socket.connect` 与读取响应增加 5s 超时，并在 `finally` 销毁 socket，防 `keeper.sock` 挂死导致按钮永久卡住。 | 小改动，易 rebase。 |
 | `Y-UI-03` | Low–Med | `gui/lib/settingspage.dart` | `_save`, `_enterRaw`, `onSelectionChanged` | Form 保存成功后失效 `_rawLoaded`/`_rawRead` 缓存确保切回 Raw TOML 重新读取；`_enterRaw` 新增 `keepNote` 避免切换 Tab 时静默清空错误提示，离开有未保存修改的 Tab 时提示 `Changes here are not saved`。 | 小改动，易 rebase；注意 `_enterRaw` 新增默认参数 `keepNote = false`。 |
+| `Y-OPS-01` | Ops | `.github/workflows/release.yml` | `release` | 一键发布工作流（版本自动递增、各系统勾选、`build-tools` 放固定工具零 cache、直接发布不留附件、支持 `use_fork_tsubasa` 本地 `replace`）；已同步接入上游 `313.33` `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay`（40 倍加密提速）。 | fork 专属配置，合并上游时保留。 |
 
 ---
 

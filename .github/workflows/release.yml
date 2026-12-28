@@ -488,16 +488,26 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          cp go.mod "$RUNNER_TEMP/go.mod.build"
-          cp go.sum "$RUNNER_TEMP/go.sum.build"
+          work="$(mktemp -d)"
+          cp go.mod "$work/go.mod.build"
+          cp go.sum "$work/go.sum.build"
+          trap 'cp "$work/go.mod.build" go.mod; cp "$work/go.sum.build" go.sum; rm -rf "$work"' EXIT
+          # Enable hardware AES/PMULL/SHA on iOS (same overlay as mobile/bind.sh, 40x faster).
+          cpu="$(go env GOROOT)/src/internal/cpu/cpu_arm64_other.go"
+          sed 's/^func osInit() {$/& ARM64.HasAES, ARM64.HasPMULL, ARM64.HasSHA1, ARM64.HasSHA2 = true, true, true, true/' "$cpu" > "$work/cpu.go"
+          if cmp -s "$cpu" "$work/cpu.go"; then
+            echo "::warning::Could not patch $cpu for iOS AES acceleration; binding without overlay."
+            overlay_args=()
+          else
+            printf '{"Replace": {"%s": "%s"}}\n' "$cpu" "$work/cpu.go" > "$work/overlay.json"
+            overlay_args=(-overlay "$work/overlay.json")
+          fi
           go get golang.org/x/mobile/bind@latest
           "$(go env GOPATH)/bin/gomobile" init
-          "$(go env GOPATH)/bin/gomobile" bind -target=ios -iosversion=15.0 \
+          "$(go env GOPATH)/bin/gomobile" bind -target=ios -iosversion=15.0 "${overlay_args[@]}" \
             -ldflags "-s -w -X github.com/AFK-in-RL/tsubasa/version.Version=${VERSION}" \
             -o Yamabiko.xcframework ./mobile
           du -sh Yamabiko.xcframework
-          mv "$RUNNER_TEMP/go.mod.build" go.mod
-          mv "$RUNNER_TEMP/go.sum.build" go.sum
 
       - uses: subosito/flutter-action@v2
         if: ${{ inputs.ios_trial }}
