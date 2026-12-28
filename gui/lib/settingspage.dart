@@ -430,6 +430,9 @@ class _SettingsViewState extends State<SettingsView> with Editing {
       // What the next save is compared with, should it not be read again.
       _given = sent;
       _asRead = _said;
+      // Invalidate cached raw TOML so switching back reads what was saved.
+      _rawLoaded = false;
+      _rawRead = '';
       return note;
     }, reload: true);
   }
@@ -466,13 +469,13 @@ class _SettingsViewState extends State<SettingsView> with Editing {
     }
   }
 
-  Future<void> _enterRaw() async {
+  Future<void> _enterRaw({bool keepNote = false}) async {
     if (_rawLoading || _saving) return;
     setState(() {
       _rawMode = true;
       _rawLoaded = false;
       _rawLoading = true;
-      _note = null;
+      if (!keepNote) _note = null;
     });
     try {
       final raw = await widget.api.getRaw();
@@ -635,11 +638,24 @@ class _SettingsViewState extends State<SettingsView> with Editing {
                 onSelectionChanged: (_saving || _rawLoading)
                     ? null
                     : (s) {
-                        // Each side is read again, but for one with changes
-                        // of its own.
-                        setState(() => _rawMode = s.first);
-                        if (_rawMode && !_rawEdited) _enterRaw();
-                        if (!_rawMode && !_formEdited) _load();
+                        final toRaw = s.first;
+                        if (toRaw == _rawMode) return;
+                        // Keep errors visible across tab switches, and warn
+                        // when leaving a side with unsaved changes.
+                        final keepErr = _note != null && !_noteOk;
+                        setState(() {
+                          _rawMode = toRaw;
+                          if (toRaw && _formEdited && !keepErr) {
+                            _note = tr('Changes here are not saved');
+                            _noteOk = false;
+                          } else if (!toRaw && _rawEdited && !keepErr) {
+                            _note = tr('Changes here are not saved');
+                            _noteOk = false;
+                          }
+                        });
+                        final keep = _note != null && !_noteOk;
+                        if (_rawMode && !_rawEdited) _enterRaw(keepNote: keep);
+                        if (!_rawMode && !_formEdited) _load(keepNote: keep);
                       },
               ),
             const Spacer(),

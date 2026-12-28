@@ -53,6 +53,7 @@
 | `Y-PERF-07` | Low | `internal/yamabiko/tunnel.go` | `directRouter.mu` | 将 `directRouter.mu` 改为 `sync.RWMutex`，`outside()` 只读检查改 `RLock`/`RUnlock`。 | 与 `Y-BUG-03` 同文件，易解。 |
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
 | `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper` | 为 `Socket.connect` 与读取响应增加 5s 超时，并在 `finally` 销毁 socket，防 `keeper.sock` 挂死导致按钮永久卡住。 | 小改动，易 rebase。 |
+| `Y-UI-03` | Low–Med | `gui/lib/settingspage.dart` | `_save`, `_enterRaw`, `onSelectionChanged` | Form 保存成功后失效 `_rawLoaded`/`_rawRead` 缓存确保切回 Raw TOML 重新读取；`_enterRaw` 新增 `keepNote` 避免切换 Tab 时静默清空错误提示，离开有未保存修改的 Tab 时提示 `Changes here are not saved`。 | 小改动，易 rebase；注意 `_enterRaw` 新增默认参数 `keepNote = false`。 |
 
 ---
 
