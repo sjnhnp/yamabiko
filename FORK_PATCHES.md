@@ -55,7 +55,7 @@
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
 | `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper` | 为 `Socket.connect` 与读取响应增加 5s 超时，并在 `finally` 销毁 socket，防 `keeper.sock` 挂死导致按钮永久卡住。 | 小改动，易 rebase。 |
 | `Y-UI-03` | Low–Med | `gui/lib/settingspage.dart` | `_save`, `_enterRaw`, `onSelectionChanged` | Form 保存成功后失效 `_rawLoaded`/`_rawRead` 缓存确保切回 Raw TOML 重新读取；`_enterRaw` 新增 `keepNote` 避免切换 Tab 时静默清空错误提示，离开有未保存修改的 Tab 时提示 `Changes here are not saved`。 | 小改动，易 rebase；注意 `_enterRaw` 新增默认参数 `keepNote = false`。 |
-| `Y-OPS-01` | Ops | `.github/workflows/release.yml` | `release` | 一键发布工作流（版本自动递增、各系统勾选、`build-tools` 放固定工具零 cache、直接发布不留附件、支持 `use_fork_tsubasa` 本地 `replace`）；已同步接入上游 `313.33` `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay`（40 倍加密提速）。 | fork 专属配置，合并上游时保留。 |
+| `Y-OPS-01` | Ops | `.github/workflows/release.yml`, `mac.yml`, `windows.yml` | `release`, `on` | 一键发布工作流（版本自动递增、各系统勾选、`build-tools` 放固定工具零 cache、直接发布不留附件、支持 `use_fork_tsubasa` 本地 `replace`）；已同步接入上游 `313.33` `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay`（40 倍加密提速）；`mac.yml` 与 `windows.yml` 移除 `push` 自动触发，改为仅 `workflow_dispatch` 手动运行。 | fork 专属配置，合并上游时保留。 |
 
 ---
 

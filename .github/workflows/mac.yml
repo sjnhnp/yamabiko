@@ -13,13 +13,6 @@ on:
         description: the version the panel's archive is named for, and that yamabiko in it says
         required: false
         default: ""
-  push:
-    branches: [master, main]
-    paths:
-      - "mobile/**"
-      - "tools/macos/**"
-      - "gui/macos/**"
-      - ".github/workflows/mac.yml"
 
 permissions:
   contents: read
