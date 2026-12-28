@@ -254,8 +254,7 @@ jobs:
           git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
           git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
           git -C "$dir" checkout -q FETCH_HEAD
-          $dirSlash = $dir -replace '\\', '/'
-          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dir"
           go mod tidy
 
       - name: Build selected Linux / FreeBSD archives
@@ -418,8 +417,7 @@ jobs:
           git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
           git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
           git -C "$dir" checkout -q FETCH_HEAD
-          $dirSlash = $dir -replace '\\', '/'
-          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dir"
           go mod tidy
 
       - name: Build macOS universal panel
@@ -482,8 +480,7 @@ jobs:
           git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
           git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
           git -C "$dir" checkout -q FETCH_HEAD
-          $dirSlash = $dir -replace '\\', '/'
-          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dirSlash"
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dir"
           go mod tidy
 
       - name: Build Yamabiko.xcframework
