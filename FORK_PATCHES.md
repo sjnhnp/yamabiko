@@ -1,8 +1,8 @@
 # Fork 补丁台账 (`sjnhnp/yamabiko`)
 
 - **上游仓库**：`https://github.com/AFK-in-RL/yamabiko.git`
-- **基准提交（Base Commit）**：`2f891e6`（`yamabiko 313.70`）
-- **上次合并记录**：2026-12-29 智能合并上游 `00dd9aa..2f891e6`（`313.70`：Lua/geosite/country/tree/ask 规则引擎、iOS `packets` 池、导出 `Flow.Way` 等）。
+- **基准提交（Base Commit）**：`8d7fad2`（`yamabiko 313.71`）
+- **上次合并记录**：2026-12-30 智能合并上游 `2f891e6..8d7fad2`（`313.71`：Linux 桌面面板与 systemd 服务支持、无 systemd-resolved 名单分流增强）。
 - **授权提示**：仓库使用 **PolyForm Noncommercial License 1.0.0**；向 `AFK-in-RL/yamabiko` 提 PR 需按 `CONTRIBUTING.md` 同意非商用/商用双授权。
 - **用途**：记录本 fork 相对上游的全部自定义修复与优化，供后续**智能合并上游（rebase / merge）**时逐项判定保留、丢弃或人工融合。
 - **备注**：本次修改按需求未执行本地编译/测试，也**未改动 `go.mod` / `go.sum`**（避免无 `go mod tidy` 时破坏哈希校验）。推送后请在 CI 或目标环境核验。
@@ -11,7 +11,7 @@
 
 ## 与 fork 版 `tsubasa` 的联动说明
 
-- 当前 [go.mod](go.mod) 已随上游 `313.70` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
+- 当前 [go.mod](go.mod) 已随上游 `313.71` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
 - 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
   go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
@@ -55,7 +55,7 @@
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
 | `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper` | 为 `Socket.connect` 与读取响应增加 5s 超时，并在 `finally` 销毁 socket，防 `keeper.sock` 挂死导致按钮永久卡住。 | 小改动，易 rebase。 |
 | `Y-UI-03` | Low–Med | `gui/lib/settingspage.dart` | `_save`, `_enterRaw`, `onSelectionChanged` | Form 保存成功后失效 `_rawLoaded`/`_rawRead` 缓存确保切回 Raw TOML 重新读取；`_enterRaw` 新增 `keepNote` 避免切换 Tab 时静默清空错误提示，离开有未保存修改的 Tab 时提示 `Changes here are not saved`。 | 小改动，易 rebase；注意 `_enterRaw` 新增默认参数 `keepNote = false`。 |
-| `Y-OPS-01` | Ops | `.github/workflows/release.yml`, `mac.yml`, `windows.yml` | `release`, `on` | 一键发布工作流（版本自动递增、各系统勾选、`build-tools` 放固定工具零 cache、直接发布不留附件、支持 `use_fork_tsubasa` 本地 `replace`）；已接入上游 `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay` 与 `313.42` `mobile/vpn/panel.sh release`（iOS Flutter 完整控制面板）；`mac.yml` 与 `windows.yml` 仅 `workflow_dispatch` 手动运行。 | fork 专属配置，合并上游时保留。 |
+| `Y-OPS-01` | Ops | `.github/workflows/release.yml`, `mac.yml`, `windows.yml`, `linux.yml` | `release`, `on` | 一键发布工作流（版本自动递增、各系统勾选、`build-tools` 放固定工具零 cache、直接发布不留附件、支持 `use_fork_tsubasa` 本地 `replace`）；已接入上游 `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay` 与 `313.42` `mobile/vpn/panel.sh release`（iOS Flutter 完整控制面板）；`mac.yml`、`windows.yml`、`linux.yml` 仅 `workflow_dispatch` 手动运行。 | fork 专属配置，合并上游时保留。 |
 
 ---
 
