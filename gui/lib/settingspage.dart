@@ -90,12 +90,15 @@ String? nodeProblem(Map<String, dynamic> n) {
   return null;
 }
 
-/// What there is to say of the site a visit goes to, [cut] being those that
-/// the network does not let through.
-String siteHelp(Object? site, Object? cut) =>
-    cut is List && cut.contains('${site ?? ''}'.trim())
-        ? tr('The network cuts this one off: another is visited.')
-        : tr('Empty: chosen, and changed where the network cuts it off.');
+/// What there is to say of the site a visit goes to, or of several, [cut]
+/// being those that the network does not let through.
+String siteHelp(Object? site, Object? cut) {
+  final sites = '${site ?? ''}'.split(RegExp(r'[,\s]+')).where((s) => s != '');
+  return cut is List && sites.isNotEmpty && sites.every(cut.contains)
+      ? tr('The network cuts this one off: another is visited.')
+      : tr('Empty: chosen, and changed where the network cuts it off. Of '
+          'several, with commas, one that gets through is used.');
+}
 
 /// What a session can be dressed as: one of these, since the last leaves the
 /// obfuscation nothing to hide.
@@ -211,6 +214,8 @@ class _SettingsViewState extends State<SettingsView> with Editing {
   String _dnsMode = 'default';
   List<String> _dnsOwn = [];
   String _windowMode = 'auto', _windowLo = '', _windowHi = '';
+  List<String> _ports = []; // of the servers; none: any
+  bool _otherPorts = false; // but for the two that have keys
   String _fecTarget = '';
   bool _fecTargetTyped = false; // untouched, the file's own figure goes back
   String _password = '';
@@ -317,6 +322,8 @@ class _SettingsViewState extends State<SettingsView> with Editing {
       _windowMode = mode;
       _windowLo = lo;
       _windowHi = hi;
+      _ports = [for (final p in (f['server_ports'] as List?) ?? const []) '$p'];
+      _otherPorts = _ports.any((p) => !_webPorts.contains(p));
       final target = (f['fec_target'] as num?)?.toDouble() ?? 0;
       _fecTarget = target > 0 ? _plain(target * 100) : '';
       _fecTargetTyped = false;
@@ -419,6 +426,16 @@ class _SettingsViewState extends State<SettingsView> with Editing {
       out['window'] = '$lo-$hi';
     } else {
       out['window'] = _windowMode;
+    }
+    final ports = {for (final p in _ports) int.tryParse(p) ?? 0};
+    if (ports.length > 8 || ports.any((p) => p < 1 || p > 65535)) {
+      throw _Problem(SettingsSection.wire,
+          tr('The server ports are up to 8 numbers from 1 to 65535.'));
+    }
+    if (ports.isEmpty) {
+      out.remove('server_ports');
+    } else {
+      out['server_ports'] = [...ports];
     }
     if (_fecTargetTyped) {
       if (_fecTarget.trim().isEmpty) {
@@ -1053,6 +1070,35 @@ class _SettingsViewState extends State<SettingsView> with Editing {
           }),
         ));
   }
+
+  // The ports that sites are at, which have keys of their own.
+  static const _webPorts = ['443', '8443'];
+  List<String> get _others => [
+        for (final p in _ports)
+          if (!_webPorts.contains(p)) p
+      ];
+
+  Set<String> get _portKeys => {
+        if (_ports.isEmpty && !_otherPorts) '',
+        ..._ports.where(_webPorts.contains),
+        if (_otherPorts) 'others'
+      };
+
+  void _port(String key) => setState(() {
+        if (key.isEmpty || key == 'others') {
+          _otherPorts = key.isNotEmpty && !_otherPorts;
+          _ports = [
+            if (key.isNotEmpty) ..._ports.where(_webPorts.contains),
+          ];
+        } else {
+          final was = _ports;
+          _ports = [
+            for (final p in _webPorts)
+              if (was.contains(p) != (p == key)) p,
+            ..._others,
+          ];
+        }
+      });
 
   // What yamabiko can start on: with servers, links pasted in among them, a
   // server; without, an exit.
@@ -1807,6 +1853,37 @@ class _SettingsViewState extends State<SettingsView> with Editing {
             tr('Paths'),
             tr('Each has its own source port, which routers may send another '
                 'way. Traffic takes all that add speed.')),
+        Setting(
+            label: tr('Server ports'),
+            help: tr('Of each server only these UDP ports are used, all of '
+                'them at once, in place of the one in its link. Its firewall '
+                'has to let them in. Fake-TCP keeps to the link.'),
+            control: SegmentedButton<String>(
+                key: const ValueKey('set:server_ports'),
+                multiSelectionEnabled: true,
+                emptySelectionAllowed: true,
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(value: '', label: Text(tr('Any'))),
+                  for (final p in _webPorts)
+                    ButtonSegment(value: p, label: Text(p)),
+                  ButtonSegment(value: 'others', label: Text(tr('Others'))),
+                ],
+                selected: _portKeys,
+                onSelectionChanged: (now) => _port(
+                    now.difference(_portKeys).firstOrNull ??
+                        _portKeys.difference(now).first)),
+            below: !_otherPorts
+                ? null
+                : ListEditor(
+                    key: const ValueKey('set:other-ports'),
+                    items: _others,
+                    hint: '2053',
+                    width: 120,
+                    onChanged: (l) => setState(() => _ports = [
+                          ..._ports.where(_webPorts.contains),
+                          ...l,
+                        ]))),
         _duration(
             'hop',
             tr('A new session about every'),
@@ -1814,6 +1891,13 @@ class _SettingsViewState extends State<SettingsView> with Editing {
                 'connections go on across it. Empty: 15 minutes for one that '
                 'looks like a visit to a site, never for another. 0: never.'),
             whenEmpty: looks ? '15m' : ''),
+        if (looks)
+          _switch(
+              'renew_flows',
+              tr('When a flow is cut, go on by another'),
+              tr('Some networks end each after a few dozen packets. Off, the '
+                  'session is made anew.'),
+              whenAbsent: true),
         _duration('keepalive', tr('Keepalive every'),
             tr('What an idle session sends so that the path keeps it.')),
         _number('mtu', tr('Largest datagram'), null, unit: 'B'),

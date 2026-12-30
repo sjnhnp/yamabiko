@@ -81,10 +81,11 @@ type cfgFields struct {
 	CCEnabled   bool           `json:"cc_enabled"`
 	ObfsEnabled bool           `json:"obfs_enabled"`
 	ObfsPrefix  string         `json:"obfs_prefix"`
-	Look        string         `json:"look"`      // "none", "quic" or "tls"
-	LookName    string         `json:"look_name"` // the server name the look asks for; "": chosen
-	LookCut     []string       `json:"look_cut"`  // to read: the names that are cut off on the way, and not asked for
-	Domestic    string         `json:"domestic"`  // route.domestic: a country's code, or "none"
+	Look        string         `json:"look"`                   // "none", "quic" or "tls"
+	LookName    string         `json:"look_name"`              // the server name the look asks for; "": chosen
+	ServerPorts []uint16       `json:"server_ports,omitempty"` // the servers' UDP ports that alone are gone to; none: any they have
+	LookCut     []string       `json:"look_cut"`               // to read: the names that are cut off on the way, and not asked for
+	Domestic    string         `json:"domestic"`               // route.domestic: a country's code, or "none"
 	Direct      []string       `json:"direct"`
 	RouteRules  []string       `json:"route_rules"`
 	// RouteIPv6 is "block" (refuse IPv6 while the tunnel is up; the default) or
@@ -108,6 +109,7 @@ type cfgFields struct {
 	ReorderHold  string `json:"reorder_hold"`  // as 40ms: how long a missing datagram is waited for
 	ReorderDepth int    `json:"reorder_depth"` // how many datagrams ahead of a missing one are held
 	Paths        int    `json:"paths"`
+	RenewFlows   *bool  `json:"renew_flows,omitempty"`    // whether a path goes on by another flow when its own is cut
 	AppsSmartDNS string `json:"apps_smart_dns,omitempty"` // the resolver a proxy asks; absent stays absent
 	// The names desk ([names]). Absent fields leave the key out of the file,
 	// so that its default holds; a client that does not know them does not
@@ -208,6 +210,7 @@ func fieldsFromDoc(d *conf.Doc) cfgFields {
 		ObfsPrefix:     d.Str("obfs.prefix", ""),
 		Look:           lookField(d),
 		LookName:       strings.TrimSpace(d.Str("look-name", "")),
+		ServerPorts:    serverPorts(d),
 		Domestic:       home,
 		Direct:         d.Strs("route.direct"),
 		RouteRules:     ruleLines(d),
@@ -222,6 +225,7 @@ func fieldsFromDoc(d *conf.Doc) cfgFields {
 		ReorderHold:    d.Str("reorder-hold", ""),
 		ReorderDepth:   d.Int("reorder-depth", 0),
 		Paths:          d.Int("paths", 1),
+		RenewFlows:     boolField(d, "renew-flows"),
 		AppsSmartDNS:   proxyDNSField(d),
 		NamesEnabled:   boolField(d, "names.enabled"),
 		NamesAuto:      boolField(d, "names.auto"),
@@ -411,6 +415,9 @@ func composeTOML(f cfgFields, password string) string {
 	if name := strings.TrimSpace(f.LookName); name != "" { // kept though the look is off, as a form keeps what was typed
 		fmt.Fprintf(&b, "look-name = %s\n", q(name))
 	}
+	if len(f.ServerPorts) > 0 {
+		fmt.Fprintf(&b, "server-ports = %s\n", strings.Join(strings.Fields(fmt.Sprint(f.ServerPorts)), ", "))
+	}
 	if f.Mode != "" {
 		fmt.Fprintf(&b, "mode = %s\n", q(f.Mode))
 	}
@@ -433,6 +440,9 @@ func composeTOML(f cfgFields, password string) string {
 	}
 	if f.Paths > 1 {
 		fmt.Fprintf(&b, "paths     = %d\n", f.Paths)
+	}
+	if f.RenewFlows != nil {
+		fmt.Fprintf(&b, "renew-flows = %v\n", *f.RenewFlows)
 	}
 	if f.Keepalive != "" {
 		fmt.Fprintf(&b, "keepalive = %s\n", q(f.Keepalive))
