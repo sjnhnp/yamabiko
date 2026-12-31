@@ -57,6 +57,8 @@ env:
   FLUTTER_VERSION: "3.50.3"
   WINTUN_VERSION: "0.14.1"
   WINTUN_ZIP_SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+  WINDIVERT_VERSION: "2.2.2"
+  WINDIVERT_ZIP: "WinDivert-2.2.2-A.zip"
   FORK_TSUBASA_REPO: "sjnhnp/tsubasa"
 
 jobs:
@@ -351,6 +353,57 @@ jobs:
           PANEL_DIR: gui/build/windows/x64/runner/Release
         run: |
           bash deploy/build-release.sh "$VERSION" windows/amd64
+
+      - name: Bundle WinDivert x64 (for fake-TCP) into Windows archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = $env:WINDIVERT_ZIP
+          $dst = Join-Path $env:RUNNER_TEMP $zip
+          $ok = $false
+          try {
+            gh release download $env:TOOLS_TAG --repo $env:GITHUB_REPOSITORY --pattern $zip --output $dst --clobber
+            $ok = $true
+            Write-Host "Loaded $zip from $env:TOOLS_TAG release."
+          } catch {
+            Write-Host "$zip not found in $env:TOOLS_TAG release; downloading from GitHub."
+          }
+          if (-not $ok) {
+            curl.exe -fsSL -o $dst "https://github.com/basil00/WinDivert/releases/download/v$env:WINDIVERT_VERSION/$zip"
+            gh release upload $env:TOOLS_TAG $dst --repo $env:GITHUB_REPOSITORY --clobber
+            Write-Host "Stored $zip in $env:TOOLS_TAG release."
+          }
+          $wdExtract = Join-Path $env:RUNNER_TEMP "windivert-extract"
+          if (Test-Path $wdExtract) { Remove-Item -Recurse -Force $wdExtract }
+          Expand-Archive -Path $dst -DestinationPath $wdExtract -Force
+          $dll = Get-ChildItem -Path $wdExtract -Recurse -Filter "WinDivert.dll" | Where-Object { $_.Directory.Name -eq "x64" } | Select-Object -First 1
+          $sys = Get-ChildItem -Path $wdExtract -Recurse -Filter "WinDivert64.sys" | Where-Object { $_.Directory.Name -eq "x64" } | Select-Object -First 1
+          if (-not $dll -or -not $sys) {
+            throw "Could not find x64 WinDivert.dll / WinDivert64.sys inside $zip"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $sys.FullName
+          if ($sig.Status -ne 'Valid') {
+            throw "WinDivert64.sys Authenticode signature invalid: $($sig.Status) ($($sig.StatusMessage))"
+          }
+          $name = "yamabiko-$env:VERSION-windows-amd64"
+          $relZip = "dist/$name.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "win-bundle"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          Expand-Archive -Path $relZip -DestinationPath $stage -Force
+          $inner = Join-Path $stage $name
+          Copy-Item -Path $dll.FullName -Destination (Join-Path $inner "WinDivert.dll") -Force
+          Copy-Item -Path $sys.FullName -Destination (Join-Path $inner "WinDivert64.sys") -Force
+          $lic = Get-ChildItem -Path $wdExtract -Recurse -Filter "LICENSE" | Select-Object -First 1
+          if ($lic) {
+            Add-Content -Path (Join-Path $inner "THIRD-PARTY-LICENSES.txt") -Value ("`n==== WinDivert $($env:WINDIVERT_VERSION), beside the commands, from https://github.com/basil00/WinDivert`n`n" + (Get-Content -Path $lic.FullName -Raw))
+          }
+          Remove-Item -Path $relZip -Force
+          go run ./packaging/zipdir $stage $name
+          Move-Item -Path (Join-Path $stage "$name.zip") -Destination $relZip -Force
+          Write-Host "Bundled WinDivert.dll + WinDivert64.sys (signature Valid) into $relZip"
 
       - name: Upload directly to release
         shell: pwsh
