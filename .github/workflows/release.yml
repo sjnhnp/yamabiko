@@ -13,16 +13,11 @@ on:
         required: false
         type: boolean
         default: true
-      linux_amd64:
-        description: "Linux amd64"
+      linux:
+        description: "Linux (amd64 + arm64)"
         required: false
         type: boolean
         default: true
-      linux_arm64:
-        description: "Linux arm64"
-        required: false
-        type: boolean
-        default: false
       freebsd:
         description: "FreeBSD (amd64 + arm64)"
         required: false
@@ -33,23 +28,18 @@ on:
         required: false
         type: boolean
         default: false
-      ios_vpn:
-        description: "iOS VPN unsigned IPA (mobile/vpn)"
+      ios:
+        description: "iOS unsigned IPAs (VPN + Trial)"
         required: false
         type: boolean
         default: false
-      ios_trial:
-        description: "iOS Trial proxy unsigned IPA (mobile/trial)"
+      android:
+        description: "Android arm64 APK (preview)"
         required: false
         type: boolean
         default: false
       use_fork_tsubasa:
         description: "Build with fork github.com/sjnhnp/tsubasa@main"
-        required: false
-        type: boolean
-        default: true
-      cleanup_artifacts:
-        description: "Delete existing Actions artifacts after publishing"
         required: false
         type: boolean
         default: true
@@ -78,7 +68,6 @@ jobs:
       pubspec_version: ${{ steps.ver.outputs.pubspec_version }}
       tsubasa_sha: ${{ steps.tsubasa.outputs.sha }}
       any_unix: ${{ steps.flags.outputs.any_unix }}
-      any_ios: ${{ steps.flags.outputs.any_ios }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,27 +78,21 @@ jobs:
         id: flags
         env:
           WIN: ${{ inputs.windows_amd64 }}
-          LNX64: ${{ inputs.linux_amd64 }}
-          LNXARM: ${{ inputs.linux_arm64 }}
+          LNX: ${{ inputs.linux }}
           FBSD: ${{ inputs.freebsd }}
           MAC: ${{ inputs.macos_panel }}
-          IOSVPN: ${{ inputs.ios_vpn }}
-          IOSTRIAL: ${{ inputs.ios_trial }}
+          IOS: ${{ inputs.ios }}
+          AND: ${{ inputs.android }}
         run: |
           any_unix=false
-          any_ios=false
-          if [ "$LNX64" = "true" ] || [ "$LNXARM" = "true" ] || [ "$FBSD" = "true" ]; then
+          if [ "$LNX" = "true" ] || [ "$FBSD" = "true" ]; then
             any_unix=true
           fi
-          if [ "$IOSVPN" = "true" ] || [ "$IOSTRIAL" = "true" ]; then
-            any_ios=true
-          fi
-          if [ "$WIN" != "true" ] && [ "$any_unix" != "true" ] && [ "$MAC" != "true" ] && [ "$any_ios" != "true" ]; then
+          if [ "$WIN" != "true" ] && [ "$any_unix" != "true" ] && [ "$MAC" != "true" ] && [ "$IOS" != "true" ] && [ "$AND" != "true" ]; then
             echo "::error::No platform target selected."
             exit 1
           fi
           echo "any_unix=$any_unix" >> "$GITHUB_OUTPUT"
-          echo "any_ios=$any_ios" >> "$GITHUB_OUTPUT"
 
       - name: Resolve version (auto-increment when blank)
         id: ver
@@ -260,14 +243,12 @@ jobs:
       - name: Build selected Linux / FreeBSD archives
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          LNX64: ${{ inputs.linux_amd64 }}
-          LNXARM: ${{ inputs.linux_arm64 }}
+          LNX: ${{ inputs.linux }}
           FBSD: ${{ inputs.freebsd }}
         run: |
           set -euo pipefail
           targets=()
-          [ "$LNX64" = "true" ] && targets+=("linux/amd64")
-          [ "$LNXARM" = "true" ] && targets+=("linux/arm64")
+          [ "$LNX" = "true" ] && targets+=("linux/amd64" "linux/arm64")
           [ "$FBSD" = "true" ] && targets+=("freebsd/amd64" "freebsd/arm64")
           bash deploy/build-release.sh "$VERSION" "${targets[@]}"
 
@@ -436,7 +417,7 @@ jobs:
 
   ios:
     needs: prepare
-    if: ${{ needs.prepare.outputs.any_ios == 'true' }}
+    if: ${{ inputs.ios }}
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
@@ -510,14 +491,12 @@ jobs:
           du -sh Yamabiko.xcframework
 
       - uses: subosito/flutter-action@v2
-        if: ${{ inputs.ios_trial || inputs.ios_vpn }}
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: false
 
       - name: Build and upload iOS Trial unsigned IPA
-        if: ${{ inputs.ios_trial }}
         working-directory: mobile/trial
         env:
           GH_TOKEN: ${{ github.token }}
@@ -537,7 +516,6 @@ jobs:
           gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Fetch xcodegen from build-tools release (or populate it)
-        if: ${{ inputs.ios_vpn }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -555,7 +533,6 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Build and upload iOS VPN unsigned IPA
-        if: ${{ inputs.ios_vpn }}
         working-directory: mobile/vpn
         env:
           GH_TOKEN: ${{ github.token }}
@@ -576,8 +553,137 @@ jobs:
           sh pack.sh build/Build/Products/Release-iphoneos/YamabikoVPN.app "$ipa"
           gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
 
+  android:
+    needs: prepare
+    if: ${{ inputs.android }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Fetch gomobile/gobind from build-tools release (or populate it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gopath="$(go env GOPATH)"
+          mkdir -p "$gopath/bin"
+          pkg="gomobile-gobind-linux-$(uname -m).tar.gz"
+          dst="$RUNNER_TEMP/$pkg"
+          if gh release download "$TOOLS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$pkg" --output "$dst" --clobber 2>/dev/null; then
+            tar -xzf "$dst" -C "$gopath/bin"
+            chmod +x "$gopath/bin/gomobile" "$gopath/bin/gobind"
+            echo "Loaded $pkg from $TOOLS_TAG release."
+          else
+            go install golang.org/x/mobile/cmd/gomobile@latest
+            go install golang.org/x/mobile/cmd/gobind@latest
+            tar -czf "$dst" -C "$gopath/bin" gomobile gobind
+            gh release upload "$TOOLS_TAG" "$dst" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "Built and stored $pkg in $TOOLS_TAG release."
+          fi
+
+      - name: Switch to fork tsubasa (optional)
+        if: ${{ inputs.use_fork_tsubasa && needs.prepare.outputs.tsubasa_sha != '' }}
+        env:
+          TSUBASA_SHA: ${{ needs.prepare.outputs.tsubasa_sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tsubasa-fork"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          git -C "$dir" init -q
+          git -C "$dir" remote add origin "https://github.com/${FORK_TSUBASA_REPO}.git"
+          git -C "$dir" fetch --depth 1 origin "$TSUBASA_SHA"
+          git -C "$dir" checkout -q FETCH_HEAD
+          go mod edit -replace="github.com/AFK-in-RL/tsubasa=$dir"
+          go mod tidy
+
+      - name: Build Android core.aar
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -d "$ANDROID_HOME/ndk" ] && [ -n "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n 1)"
+            echo "Using ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          else
+            sdkmgr="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$sdkmgr" --licenses >/dev/null 2>&1 || true
+            latest_ndk="$("$sdkmgr" --list 2>/dev/null | awk '/^  ndk;/{print $1}' | sort -V | tail -n 1)"
+            "$sdkmgr" "$latest_ndk"
+            export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${latest_ndk#ndk;}"
+            echo "Installed ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          fi
+          work="$(mktemp -d)"
+          cp go.mod "$work/go.mod.build"
+          cp go.sum "$work/go.sum.build"
+          trap 'cp "$work/go.mod.build" go.mod; cp "$work/go.sum.build" go.sum; rm -rf "$work"' EXIT
+          go get golang.org/x/mobile/bind@latest
+          ver_pkg="$(go list -deps ./mobile | grep '/tsubasa/.*version$')"
+          mkdir -p gui/android/app/libs
+          "$(go env GOPATH)/bin/gomobile" init
+          "$(go env GOPATH)/bin/gomobile" bind -target=android/arm64 -androidapi=26 -trimpath \
+            -ldflags="-s -w -X ${ver_pkg}.Version=${VERSION}" \
+            -o gui/android/app/libs/core.aar ./mobile
+          ls -lh gui/android/app/libs/core.aar
+
+      - name: Set panel version in pubspec.yaml
+        if: ${{ needs.prepare.outputs.pubspec_version != '' }}
+        env:
+          PUBSPEC_VERSION: ${{ needs.prepare.outputs.pubspec_version }}
+        run: |
+          sed -i -E "s/^version:[[:space:]]*.*/version: ${PUBSPEC_VERSION}/" gui/pubspec.yaml
+
+      - name: Decode Android keystore (optional)
+        env:
+          YAMABIKO_KEYSTORE_B64: ${{ secrets.YAMABIKO_KEYSTORE_B64 }}
+          YAMABIKO_KEYSTORE_PASSWORD: ${{ secrets.YAMABIKO_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$YAMABIKO_KEYSTORE_B64" ] && [ -n "$YAMABIKO_KEYSTORE_PASSWORD" ]; then
+            ks="$RUNNER_TEMP/yamabiko.jks"
+            printf '%s' "$YAMABIKO_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$ks"
+            echo "YAMABIKO_KEYSTORE=$ks" >> "$GITHUB_ENV"
+            echo "YAMABIKO_KEYSTORE_PASSWORD=$YAMABIKO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using release signing keystore from secrets."
+          else
+            echo "No Android release keystore secrets set; signing with debug key."
+          fi
+
+      - name: Build Android arm64 APK
+        working-directory: gui
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - name: Upload directly to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          apk="yamabiko-${VERSION}-android-arm64.apk"
+          cp gui/build/app/outputs/flutter-apk/app-release.apk "$apk"
+          ls -lh "$apk"
+          gh release upload "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+
   finalize:
-    needs: [prepare, cross_unix, windows_amd64, macos_panel, ios]
+    needs: [prepare, cross_unix, windows_amd64, macos_panel, ios, android]
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -588,15 +694,16 @@ jobs:
           R_WIN: ${{ needs.windows_amd64.result }}
           R_MAC: ${{ needs.macos_panel.result }}
           R_IOS: ${{ needs.ios.result }}
+          R_AND: ${{ needs.android.result }}
         run: |
           set -euo pipefail
           ok=0
           fail=0
-          for r in "$R_UNIX" "$R_WIN" "$R_MAC" "$R_IOS"; do
+          for r in "$R_UNIX" "$R_WIN" "$R_MAC" "$R_IOS" "$R_AND"; do
             if [ "$r" = "success" ]; then ok=$((ok + 1)); fi
             if [ "$r" = "failure" ]; then fail=$((fail + 1)); fi
           done
-          echo "Jobs: success=$ok failure=$fail (unix=$R_UNIX win=$R_WIN mac=$R_MAC ios=$R_IOS)"
+          echo "Jobs: success=$ok failure=$fail (unix=$R_UNIX win=$R_WIN mac=$R_MAC ios=$R_IOS android=$R_AND)"
           if [ "$ok" -eq 0 ]; then
             echo "::error::No platform build succeeded; leaving release as draft."
             exit 1
@@ -614,14 +721,14 @@ jobs:
           set -euo pipefail
           mkdir -p sums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir sums \
-            --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.ipa' --clobber
+            --pattern '*.zip' --pattern '*.tar.gz' --pattern '*.ipa' --pattern '*.apk' --clobber
           shopt -s nullglob
           files=(sums/*)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::No release archives found on $TAG."
             exit 1
           fi
-          (cd sums && sha256sum -- *.zip *.tar.gz *.ipa > "SHA256SUMS-${VERSION}")
+          (cd sums && sha256sum -- *.zip *.tar.gz *.ipa *.apk > "SHA256SUMS-${VERSION}")
           cat "sums/SHA256SUMS-${VERSION}"
           gh release upload "$TAG" "sums/SHA256SUMS-${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -633,7 +740,6 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       - name: Delete existing Actions artifacts
-        if: ${{ inputs.cleanup_artifacts }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
