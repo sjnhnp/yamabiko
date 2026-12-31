@@ -1,8 +1,8 @@
 # Fork 补丁台账 (`sjnhnp/yamabiko`)
 
 - **上游仓库**：`https://github.com/AFK-in-RL/yamabiko.git`
-- **基准提交（Base Commit）**：`c213a26`（`yamabiko 313.91`）
-- **上次合并记录**：2026-12-30 智能合并上游 `8d7fad2..c213a26`（`313.90`/`313.91`：零冲突自动合并；`server-ports`、`renew-flows`、局域网域名解析、纯 IPv6 网络启动）。
+- **基准提交（Base Commit）**：`3405967`（`yamabiko 314.03`）
+- **上次合并记录**：2026-12-31 智能合并上游 `c213a26..3405967`（`314.03`：零冲突自动合并；Android 预览版、面板远程配置泄密修复、控制端口安全收敛、mesh 越权修复）。
 - **授权提示**：仓库使用 **PolyForm Noncommercial License 1.0.0**；向 `AFK-in-RL/yamabiko` 提 PR 需按 `CONTRIBUTING.md` 同意非商用/商用双授权。
 - **用途**：记录本 fork 相对上游的全部自定义修复与优化，供后续**智能合并上游（rebase / merge）**时逐项判定保留、丢弃或人工融合。
 - **备注**：本次修改按需求未执行本地编译/测试，也**未改动 `go.mod` / `go.sum`**（避免无 `go mod tidy` 时破坏哈希校验）。推送后请在 CI 或目标环境核验。
@@ -11,7 +11,7 @@
 
 ## 与 fork 版 `tsubasa` 的联动说明
 
-- 当前 [go.mod](go.mod) 已随上游 `313.91` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
+- 当前 [go.mod](go.mod) 已随上游 `314.03` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
 - 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
   go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
