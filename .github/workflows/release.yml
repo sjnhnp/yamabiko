@@ -688,6 +688,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Verify build results
         env:
           R_UNIX: ${{ needs.cross_unix.result }}
@@ -712,11 +718,12 @@ jobs:
             echo "::warning::Some platform builds failed; publishing succeeded assets."
           fi
 
-      - name: Generate and upload unified SHA256SUMS
+      - name: Generate and upload unified SHA256SUMS (and signature)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           set -euo pipefail
           mkdir -p sums
@@ -728,9 +735,51 @@ jobs:
             echo "::error::No release archives found on $TAG."
             exit 1
           fi
-          (cd sums && sha256sum -- *.zip *.tar.gz *.ipa *.apk > "SHA256SUMS-${VERSION}")
-          cat "sums/SHA256SUMS-${VERSION}"
-          gh release upload "$TAG" "sums/SHA256SUMS-${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber
+          sumfile="sums/SHA256SUMS-${VERSION}"
+          # Binary mode (-b) adds '*' prefix required by tsubasa internal/update.
+          (cd sums && sha256sum -b -- *.zip *.tar.gz *.ipa *.apk > "SHA256SUMS-${VERSION}")
+          cat "$sumfile"
+          upload=("$sumfile")
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            signer="$RUNNER_TEMP/sign_sums.go"
+            cat > "$signer" <<'EOF'
+          package main
+
+          import (
+              "crypto/ed25519"
+              "encoding/base64"
+              "fmt"
+              "os"
+              "strings"
+          )
+
+          func main() {
+              seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(os.Getenv("UPDATE_SIGNING_KEY")))
+              if err != nil || len(seed) != ed25519.SeedSize {
+                  fmt.Fprintln(os.Stderr, "UPDATE_SIGNING_KEY does not hold a valid base64 Ed25519 seed")
+                  os.Exit(1)
+              }
+              key := ed25519.NewKeyFromSeed(seed)
+              text, err := os.ReadFile(os.Args[1])
+              if err != nil {
+                  fmt.Fprintln(os.Stderr, err)
+                  os.Exit(1)
+              }
+              sig := base64.StdEncoding.EncodeToString(ed25519.Sign(key, text)) + "\n"
+              if err := os.WriteFile(os.Args[1]+".sig", []byte(sig), 0o644); err != nil {
+                  fmt.Fprintln(os.Stderr, err)
+                  os.Exit(1)
+              }
+          }
+          EOF
+            go run "$signer" "$sumfile"
+            rm -f "$signer"
+            upload+=("${sumfile}.sig")
+            echo "Signed ${sumfile}.sig"
+          else
+            echo "::warning::UPDATE_SIGNING_KEY secret is not set; skipping .sig upload (in-app -update will reject unsigned releases)."
+          fi
+          gh release upload "$TAG" "${upload[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Publish release
         env:
