@@ -208,6 +208,11 @@ func (v *flowsView) cutThose(are func(flowKey) bool) int {
 	return v.book.Cut(func(f *flows.Flow) bool { return are(flowKey{UDP: f.UDP, Src: f.Src, Dst: f.Dst}) })
 }
 
+// cutFlows closes those of the connections that this program opened matching host and flowKey.
+func (v *flowsView) cutFlows(are func(host string, k flowKey) bool) int {
+	return v.book.Cut(func(f *flows.Flow) bool { return are(f.Host, flowKey{UDP: f.UDP, Src: f.Src, Dst: f.Dst}) })
+}
+
 // packets is one connection that is carried as packets.
 type packets struct {
 	flow  flowKey

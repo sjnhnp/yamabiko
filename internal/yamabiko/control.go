@@ -291,6 +291,10 @@ func newControl(cli relay.Transport, exits []string, cfgPath string, apps *appsR
 	takesRules := func(d *conf.Doc) string {
 		rulesMu.Lock()
 		defer rulesMu.Unlock()
+		var prevWhere *names.Rules
+		if desk != nil {
+			prevWhere = desk.Rules()
+		}
 		rs, others, err := takeRules(d, beside, apps, desk, true)
 		if apps != nil {
 			apps.scriptsAre(err)
@@ -309,6 +313,8 @@ func newControl(cli relay.Transport, exits []string, cfgPath string, apps *appsR
 			l.setLanes(rs.lanes, rs.routing(apps, desk))
 			if moved := apps.moved(); moved != nil {
 				l.beginAgain(moved)
+			} else if others && prevWhere != nil {
+				l.beginAgainWhere(whereMoved(prevWhere, rs.where, desk))
 			}
 		}
 		if !others {

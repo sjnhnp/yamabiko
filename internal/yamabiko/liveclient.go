@@ -1144,6 +1144,18 @@ func (l *liveClient) beginAgain(moved func(flowKey) bool) {
 	}
 }
 
+// beginAgainWhere has the connections matching host/flowKey begin again under the updated rules.
+func (l *liveClient) beginAgainWhere(moved func(host string, k flowKey) bool) {
+	n := 0
+	if l.view != nil {
+		n = l.view.cutFlows(moved)
+	}
+	l.mux.forget(func(k flowKey) bool { return k.UDP && moved("", k) })
+	if n > 0 {
+		log.Printf("yamabiko: by the rules saved now %d of the connections under way go another way, and begin again", n)
+	}
+}
+
 // openerOn is the client of r for what a lane opens there.
 func (l *liveClient) openerOn(lane string, r *liveRun) relay.Transport {
 	lane, _, _ = strings.Cut(lane, spareOf)

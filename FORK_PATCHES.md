@@ -43,6 +43,7 @@
 | ID | 优先级 | 文件 | 关键符号 | 改动摘要 | 合并上游策略 |
 |---|---|---|---|---|---|
 | `Y-BUG-04` | Med | `internal/yamabiko/watch.go` | `answer` | 当 `see()` 序列化为空对象 `"{}"` 时不再输出尾随逗号的非法 JSON。 | 小改动，易 rebase。 |
+| `Y-BUG-05` | Med | `internal/names/desk.go`, `internal/yamabiko/flows.go`, `liveclient.go`, `rules.go`, `control.go` | `Desk.Rules`, `flowsView.cutFlows`, `liveClient.beginAgainWhere`, `whereMoved`, `takesRules` | 通过面板保存纯域名/IP 规则（`rs.each == false`、`apps.moved() == nil`）且规则发生变化时，自动比对前后 `names.Rules.Closest` 的判定/lane，立刻切断受影响的已有 TCP/UDP 连接（含 `l.mux.forget`），无需重启或等待长连接自然断开。 | 上游未补纯域名/IP 规则热切连接前保留。 |
 | `Y-PERF-02` | Med | `internal/yamabiko/tunmux.go` | `widePool`, `muxWideBufSize` | 增加二级池（65535 B）覆盖 Linux `wideMTU = 65535`，避免大包回退到堆分配；`put()` 按 `cap(*bp)` 归还对应池。 | 上游未合入前保留。 |
 | `Y-SEC-01` | Med | `internal/yamabiko/nodes.go`, `internal/yamabiko/keys.go` | `derived.keys`, `pskFor`, `PrimeKeys` | `derived.keys` map key 从明文密码 `string` 改为 `sha256.Sum256([]byte(password))` (`[32]byte`)，避免进程生命周期内常驻明文密码。 | 合并时确保所有访问 `derived.keys` 的文件都一致使用 `[32]byte` key。 |
 | `Y-PERF-03` | Med | `internal/flows/flows.go` | `conn.count`, `conn.Write` | `Way` 字段内联已由上游 `313.70` 原生采纳（移除 `GoesBy`/`Way()`）；保留 `!b.News.Watched()` 时跳过 `time.Now()` 与 `News.Tell()` 节流至 `250ms`，以及将 `Write` 错误（排除 `EOF`/deadline）记入 `c.why`。 | 依赖 `tsubasa/news` 的 `Watched() bool`。 |

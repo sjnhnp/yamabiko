@@ -376,6 +376,9 @@ func (d *Desk) SetRules(r *Rules) bool {
 	return true
 }
 
+// Rules returns the rules currently in force.
+func (d *Desk) Rules() *Rules { return d.rules.Load() }
+
 // againLocked works out anew which way each address given out lately is to go, as r says of the
 // names it was given out for.
 func (d *Desk) againLocked(r *Rules) {

@@ -55,6 +55,35 @@ func takeRules(d *conf.Doc, cfgPath string, apps *appsRouter, desk *names.Desk, 
 	return rs, others, nil
 }
 
+// whereMoved reports whether a connection's domain/IP verdict or lane changed
+// between was and now (used when only pure domain/IP rules change and appsRouter
+// has no per-connection rules to rebuild).
+func whereMoved(was, now *names.Rules, desk *names.Desk) func(host string, k flowKey) bool {
+	return func(host string, k flowKey) bool {
+		var at names.For
+		if desk != nil {
+			at = desk.At(k.Dst.Addr())
+		} else {
+			at.Addr = k.Dst.Addr()
+		}
+		name := host
+		if name == "" {
+			name = at.Name
+		}
+		a, _ := was.Closest(name, at.Addr, at.Home)
+		b, _ := now.Closest(name, at.Addr, at.Home)
+		av, bv := names.None, names.None
+		al, bl := "", ""
+		if a != nil {
+			av, al = a.Verdict, a.Lane
+		}
+		if b != nil {
+			bv, bl = b.Verdict, b.Lane
+		}
+		return av != bv || (av == names.Proxy && al != bl)
+	}
+}
+
 // say says what of rs is to no purpose.
 func (rs ruleSet) say() {
 	for _, line := range rs.where.Absent {
