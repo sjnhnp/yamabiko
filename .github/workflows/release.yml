@@ -366,13 +366,20 @@ jobs:
           $ok = $false
           try {
             gh release download $env:TOOLS_TAG --repo $env:GITHUB_REPOSITORY --pattern $zip --output $dst --clobber
-            $ok = $true
-            Write-Host "Loaded $zip from $env:TOOLS_TAG release."
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $dst) -and (Get-Item $dst).Length -gt 0) {
+              $ok = $true
+              Write-Host "Loaded $zip from $env:TOOLS_TAG release."
+            } else {
+              Write-Host "$zip not found in $env:TOOLS_TAG release; downloading from GitHub."
+            }
           } catch {
             Write-Host "$zip not found in $env:TOOLS_TAG release; downloading from GitHub."
           }
           if (-not $ok) {
             curl.exe -fsSL -o $dst "https://github.com/basil00/WinDivert/releases/download/v$env:WINDIVERT_VERSION/$zip"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dst) -or (Get-Item $dst).Length -eq 0) {
+              throw "Failed to download $zip from GitHub"
+            }
             gh release upload $env:TOOLS_TAG $dst --repo $env:GITHUB_REPOSITORY --clobber
             Write-Host "Stored $zip in $env:TOOLS_TAG release."
           }
