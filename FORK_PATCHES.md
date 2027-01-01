@@ -1,8 +1,8 @@
 # Fork 补丁台账 (`sjnhnp/yamabiko`)
 
 - **上游仓库**：`https://github.com/AFK-in-RL/yamabiko.git`
-- **基准提交（Base Commit）**：`9e80629`（`yamabiko 314.67`）
-- **上次合并记录**：2027-01-01 智能合并上游 `3405967..9e80629`（`314.67`：新增 `knock` 开关、`country:` 国家通道、多服务器并发/`goes:last`/全局模式、Windows DNS 防泄露、无路由模式 `auto = false`、mesh 邀请死循环修复；2 处冲突已解）。
+- **基准提交（Base Commit）**：`a745cce`（`yamabiko 314.72`）
+- **上次合并记录**：2027-01-01 智能合并上游 `9e80629..a745cce`（`314.72`：内置 `[ads]` 广告拦截、托盘状态图标与切换菜单、DoH/自查 DNS 域名规则识别、错地址纠偏、Windows HTTPS 记录缓存、连接限流轮换；1 处冲突 `internal/names/cache.go` 已解）。
 - **授权提示**：仓库使用 **PolyForm Noncommercial License 1.0.0**；向 `AFK-in-RL/yamabiko` 提 PR 需按 `CONTRIBUTING.md` 同意非商用/商用双授权。
 - **用途**：记录本 fork 相对上游的全部自定义修复与优化，供后续**智能合并上游（rebase / merge）**时逐项判定保留、丢弃或人工融合。
 - **备注**：本次修改按需求未执行本地编译/测试，也**未改动 `go.mod` / `go.sum`**（避免无 `go mod tidy` 时破坏哈希校验）。推送后请在 CI 或目标环境核验。
@@ -11,7 +11,7 @@
 
 ## 与 fork 版 `tsubasa` 的联动说明
 
-- 当前 [go.mod](go.mod) 已随上游 `314.67` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
+- 当前 [go.mod](go.mod) 已随上游 `314.72` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
 - 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
   go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
@@ -50,7 +50,7 @@
 | `Y-PERF-04` | Med | `internal/socks/udp.go` | `udpBufPool`, `run`, `serve` | 使用 `sync.Pool` 复用 65535 B 接收缓冲并在 `serve` 中复用本地 `out` 切片（`WriteToUDPAddrPort` 同步拷贝），消除高目标数下 64 KiB × 256 内存尖峰与逐包分配。 | 小改动，易 rebase。 |
 | `Y-SEC-02` | Med | `internal/names/desk.go` | `Desk.RouteOutbound` | 当 `d.opt().HostsAt` 命中且 `Hosts` 未查到 `internal` / `*.internal` 主机名时，本地返回 `NXDOMAIN`，不再泄漏到国内上游 DNS（已适配上游 `d.opt()` 重构）。 | 安全隐私相关，上游未修前保留。 |
 | `Y-SEC-03` | Med | `internal/names/rules.go` | `ReadList` | 本地规则文件读取增加 `maxListBody = 32 MiB` 上限（与远程 `fetchList` 一致），防意外超大文件 OOM。 | 小改动，易 rebase。 |
-| `Y-PERF-05` | Low | `internal/names/cache.go` | `Desk.fromCache` | 当 `len(changes) == 0 && d.pending == 0` 时释放锁后直接调用 `d.opt().ToApp(pkt)`，免除绕道 `Run` goroutine 的闭包分配与延迟（已适配上游 `d.opt()` 重构）。 | 合并时仔细核对各分支的 `d.mu.Unlock()`（已从 `defer` 改为显式解锁）。 |
+| `Y-PERF-05` | Low | `internal/names/cache.go` | `Desk.fromCache` | 当 `len(changes) == 0 && d.pending == 0` 时释放锁后直接调用 `d.toApp(pkt)`（已适配上游 `314.72` `d.toApp`），免除绕道 `Run` goroutine 的闭包分配与延迟（已适配上游 `d.opt()` 重构）。 | 合并时仔细核对各分支的 `d.mu.Unlock()`（已从 `defer` 改为显式解锁）。 |
 | `Y-PERF-06` | Low | `internal/approute/approute.go` | `Router` | *(上游 `313.70` 已重写为 Lua/geosite/country/tree/ask 规则引擎并原生采用指针存储 `PushFront(&fresh)`，已完整采纳上游版本。)* | 已并入上游。 |
 | `Y-PERF-07` | Low | `internal/yamabiko/tunnel.go` | `directRouter.mu` | 将 `directRouter.mu` 改为 `sync.RWMutex`，`outside()` 只读检查改 `RLock`/`RUnlock`。 | 与 `Y-BUG-03` 同文件，易解。 |
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
