@@ -1,8 +1,8 @@
 # Fork 补丁台账 (`sjnhnp/yamabiko`)
 
 - **上游仓库**：`https://github.com/AFK-in-RL/yamabiko.git`
-- **基准提交（Base Commit）**：`a745cce`（`yamabiko 314.72`）
-- **上次合并记录**：2027-01-01 智能合并上游 `9e80629..a745cce`（`314.72`：内置 `[ads]` 广告拦截、托盘状态图标与切换菜单、DoH/自查 DNS 域名规则识别、错地址纠偏、Windows HTTPS 记录缓存、连接限流轮换；1 处冲突 `internal/names/cache.go` 已解）。
+- **基准提交（Base Commit）**：`f50a2e1`（`yamabiko 314.75`）
+- **上次合并记录**：2027-01-02 智能合并上游 `a745cce..f50a2e1`（`314.75`：Windows 启动大路由表提速 13–20s→0.05s、Windows 退出崩溃修复、macOS DNS 守护、iOS 跨签名面板通信、`auto = false` 不写防火墙规则、knock/站点切换修复；1 处冲突 `gui/lib/core.dart` 已解）。
 - **授权提示**：仓库使用 **PolyForm Noncommercial License 1.0.0**；向 `AFK-in-RL/yamabiko` 提 PR 需按 `CONTRIBUTING.md` 同意非商用/商用双授权。
 - **用途**：记录本 fork 相对上游的全部自定义修复与优化，供后续**智能合并上游（rebase / merge）**时逐项判定保留、丢弃或人工融合。
 - **备注**：本次修改按需求未执行本地编译/测试，也**未改动 `go.mod` / `go.sum`**（避免无 `go mod tidy` 时破坏哈希校验）。推送后请在 CI 或目标环境核验。
@@ -11,7 +11,7 @@
 
 ## 与 fork 版 `tsubasa` 的联动说明
 
-- 当前 [go.mod](go.mod) 已随上游 `314.72` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
+- 当前 [go.mod](go.mod) 已随上游 `314.75` 同步更新（运行 `release` 时勾选 `use_fork_tsubasa` 仍会使用 `sjnhnp/tsubasa@main`）。
 - 若要让 `yamabiko` 构建时直接吃进 fork 后的 `tsubasa`（由于 fork 的 `go.mod` module path 仍为 `github.com/AFK-in-RL/tsubasa`，必须用**本地目录 `replace`**，不可写 `github.com/sjnhnp/tsubasa@...`）：
   ```sh
   go mod edit -replace=github.com/AFK-in-RL/tsubasa=../tsubasa
@@ -54,7 +54,7 @@
 | `Y-PERF-06` | Low | `internal/approute/approute.go` | `Router` | *(上游 `313.70` 已重写为 Lua/geosite/country/tree/ask 规则引擎并原生采用指针存储 `PushFront(&fresh)`，已完整采纳上游版本。)* | 已并入上游。 |
 | `Y-PERF-07` | Low | `internal/yamabiko/tunnel.go` | `directRouter.mu` | 将 `directRouter.mu` 改为 `sync.RWMutex`，`outside()` 只读检查改 `RLock`/`RUnlock`。 | 与 `Y-BUG-03` 同文件，易解。 |
 | `Y-UI-01` | Low–Med | `gui/lib/follow.dart`, `gui/lib/main.dart` | `Follow`, `Api._see` | `follow.dart` 增加 `_gen` 代际计数（隐藏/销毁时失效在途响应并取消定时器）；`main.dart` 长轮询 `_see(wait: true)` 增加 `180s` 上限（兼容 `follow_test.dart` 的 `125s` 静默断言，且兼容 `http: ^1.2.0` 无 `AbortableRequest`）。 | 若上游升级 `http >= 1.5.0` 并接入 `AbortableRequest`，优先采用上游方案。 |
-| `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper` | 为 `Socket.connect` 与读取响应增加 5s 超时，并在 `finally` 销毁 socket，防 `keeper.sock` 挂死导致按钮永久卡住。 | 小改动，易 rebase。 |
+| `Y-UI-02` | Low | `gui/lib/core.dart` | `CoreLauncher.askKeeper`, `_say` | 已适配上游 `314.75` `_say()` 辅助函数，在 `_say` 中为 `Socket.connect` 与读取响应保留 5s 超时及 `finally` 销毁 socket（`askKeeper` 传 `throwOnTimeout: true` 防 `keeper.sock` 挂死导致按钮永久卡住）。 | 小改动，易 rebase。 |
 | `Y-UI-03` | Low–Med | `gui/lib/settingspage.dart` | `_save`, `_enterRaw`, `KeyRow` | Form 保存成功后失效 `_rawLoaded`/`_rawRead` 缓存确保切回 Raw TOML 重新读取；`_enterRaw` 新增 `keepNote` 避免切换 Tab 时静默清空错误提示，离开有未保存修改的 Tab 时提示 `Changes here are not saved`（已适配上游 `314.67` 将 `SegmentedButton` 改为 `KeyRow<bool>`）。 | 小改动，易 rebase；注意 `_enterRaw` 新增默认参数 `keepNote = false`。 |
 | `Y-OPS-01` | Ops | `.github/workflows/release.yml`, `mac.yml`, `windows.yml`, `linux.yml` | `release`, `on` | 一键发布工作流（8 个输入：版本自动递增、`windows_amd64`、合并 `linux` amd64+arm64、`freebsd`、`macos_panel`、合并 `ios` VPN+Trial、新增 `android` arm64 APK（预览版，支持可选 `YAMABIKO_KEYSTORE_B64`/`YAMABIKO_KEYSTORE_PASSWORD` 签名）、`use_fork_tsubasa` 本地 `replace`；`build-tools` 放固定工具零 cache、Windows zip 内置 `WinDivert 2.2.2` x64 并校验证书签名、直接发布并默认自动删除 Actions 附件、统一 `SHA256SUMS` 使用 `-b` 二进制格式含 `.apk` 并用 `UPDATE_SIGNING_KEY` 生成 `.sig` 签名以兼容内置 `-update`）；已接入上游 `mobile/bind.sh` 的 iOS AES/PMULL/SHA `-overlay` 与 `313.42` `mobile/vpn/panel.sh release`（iOS Flutter 完整控制面板）；`mac.yml`、`windows.yml`、`linux.yml` 仅 `workflow_dispatch` 手动运行。 | fork 专属配置，合并上游时保留。 |
 
