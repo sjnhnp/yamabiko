@@ -391,7 +391,7 @@ class CoreLauncher {
   /// if none does.
   static Future<bool> askKeeper(String socket) async {
     for (var i = 0;; i++) {
-      final said = await _say(socket, '/start', '', throwOnTimeout: true);
+      final said = await _say(socket, '/start', '', true);
       if (said == null) return false;
       if (said.startsWith(RegExp(r'HTTP/1\.\d 204'))) return true;
       // 409: it runs. One told to stop does until its adapter is closed.
@@ -415,8 +415,7 @@ class CoreLauncher {
   /// Says [what] to the one that listens there, and returns its answer. Null if
   /// none does.
   static Future<String?> _say(String socket, String path,
-      [String what = ''],
-      {bool throwOnTimeout = false}) async {
+      [String what = '', bool throwOnTimeout = false]) async {
     Socket? s;
     try {
       s = await Socket.connect(
